@@ -1,4 +1,6 @@
-export type FileKind = 'image' | 'audio' | 'video' | 'pdf' | 'doc' | 'other';
+export const FILE_KINDS = ['audio', 'video', 'image', 'pdf', 'doc', 'other'] as const;
+
+export type FileKind = (typeof FILE_KINDS)[number];
 
 const EXTENSION_KIND_MAP: Readonly<Record<string, FileKind>> = {
   // Image
