@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=375, initial-scale=1" />
+    <title>Phương án D – Tàng Kinh Các Biên tập & Bento</title>
+    <style>
+      :root {
+        --bg: #faf8f4;
+        --surface: #ffffff;
+        --surface-muted: #f0ece4;
+        --border: #e2dcd0;
+        --text: #1c242b;
+        --muted: #525d66;
+        --accent: #1e3a52;
+        --accent-soft: #e8eff5;
+        --warm: #8c5319;
+        --warm-soft: #f7ecdd;
+        --radius-sm: 10px;
+        --radius-md: 16px;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        max-width: 375px;
+        overflow-x: hidden;
+        background: var(--bg);
+        color: var(--text);
+        font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
+        font-size: 16px;
+        line-height: 1.5;
+      }
+      .header {
+        background: var(--bg);
+        padding: 18px 16px 12px;
+        border-bottom: 1px solid var(--border);
+      }
+      .masthead {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        margin-bottom: 12px;
+      }
+      .brand-title {
+        margin: 0;
+        font-family: Georgia, 'Times New Roman', serif;
+        font-size: 1.38rem;
+        font-weight: 700;
+        color: var(--accent);
+        letter-spacing: -0.01em;
+      }
+      .brand-rule {
+        display: block;
+        width: 32px;
+        height: 3px;
+        background: var(--warm);
+        border-radius: 2px;
+        margin-top: 4px;
+      }
+      .count-text {
+        font-size: 0.85rem;
+        color: var(--muted);
+        font-weight: 600;
+      }
+      .search-box {
+        position: relative;
+        display: flex;
+        align-items: center;
+      }
+      .search-icon {
+        position: absolute;
+        left: 14px;
+        color: var(--accent);
+        width: 18px;
+        height: 18px;
+      }
+      .search-input {
+        width: 100%;
+        min-height: 46px;
+        padding: 10px 44px 10px 40px;
+        border: 1.5px solid var(--border);
+        border-radius: 12px;
+        background: var(--surface);
+        color: var(--text);
+        font-size: 16px;
+        box-shadow: 0 2px 6px rgba(28, 36, 43, 0.04);
+      }
+      .clear-btn {
+        position: absolute;
+        right: 4px;
+        width: 38px;
+        height: 38px;
+        border: none;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--muted);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .main {
+        padding: 14px 16px 24px;
+      }
+      .bento-kinds {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 8px;
+        margin-bottom: 12px;
+      }
+      .bento-tile {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 10px 8px;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 4px;
+        min-height: 68px;
+      }
+      .bento-tile.active {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #ffffff;
+      }
+      .bento-tile.active .tile-count {
+        color: #d2e0ec;
+      }
+      .tile-label {
+        font-size: 0.88rem;
+        font-weight: 700;
+      }
+      .tile-count {
+        font-size: 0.78rem;
+        color: var(--muted);
+      }
+      .sub-row {
+        display: flex;
+        gap: 8px;
+        margin-bottom: 14px;
+      }
+      .select-box {
+        flex: 1;
+        min-height: 44px;
+        padding: 0 12px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--text);
+        font-size: 0.94rem;
+      }
+      .folder-toggle {
+        min-height: 44px;
+        padding: 0 12px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--accent);
+        font-size: 0.92rem;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .cards {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-md);
+        overflow: hidden;
+        box-shadow: 0 2px 8px rgba(28, 36, 43, 0.04);
+      }
+      .card-main {
+        padding: 14px 14px 10px;
+      }
+      .card-kicker {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 6px;
+        font-size: 0.8rem;
+      }
+      .kind-pill {
+        font-weight: 700;
+        padding: 2px 9px;
+        border-radius: 6px;
+      }
+      .kind-pill.audio {
+        background: #f5e9d6;
+        color: #7a4212;
+      }
+      .kind-pill.pdf {
+        background: #f4e4e8;
+        color: #8b1e3f;
+      }
+      .size-text {
+        color: var(--muted);
+        font-weight: 600;
+      }
+      .card-title {
+        margin: 0 0 4px;
+        font-size: 1.02rem;
+        font-weight: 700;
+        color: var(--text);
+        line-height: 1.35;
+      }
+      .card-folder {
+        font-size: 0.85rem;
+        color: var(--muted);
+        margin-bottom: 10px;
+      }
+      .tags {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .tag {
+        padding: 3px 9px;
+        border-radius: 6px;
+        font-size: 0.8rem;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-weight: 500;
+      }
+      .tag.manual {
+        background: var(--warm-soft);
+        color: var(--warm);
+      }
+      .card-foot {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        border-top: 1px solid var(--border);
+        background: #fcfbf9;
+      }
+      .foot-btn {
+        min-height: 44px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        text-decoration: none;
+        font-size: 0.94rem;
+        font-weight: 700;
+      }
+      .foot-btn.primary {
+        color: var(--accent);
+        border-right: 1px solid var(--border);
+      }
+      .foot-btn.secondary {
+        color: var(--muted);
+      }
+      .footer {
+        margin-top: 16px;
+        text-align: center;
+        font-size: 0.84rem;
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <header class="header">
+      <div class="masthead">
+        <div>
+          <h1 class="brand-title">Kho tài nguyên CTN</h1>
+          <span class="brand-rule"></span>
+        </div>
+        <span class="count-text">186 kết quả</span>
+      </div>
+      <div class="search-box">
+        <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="11" cy="11" r="7" />
+          <line x1="20" y1="20" x2="16.2" y2="16.2" />
+        </svg>
+        <input class="search-input" type="text" value="rung chuong" aria-label="Tìm kiếm tài nguyên" />
+        <button class="clear-btn" type="button" aria-label="Xóa từ khóa">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="main">
+      <div class="bento-kinds">
+        <div class="bento-tile active">
+          <span class="tile-label">Tất cả</span>
+          <span class="tile-count">186 mục</span>
+        </div>
+        <div class="bento-tile">
+          <span class="tile-label">Nhạc</span>
+          <span class="tile-count">94 mục</span>
+        </div>
+        <div class="bento-tile">
+          <span class="tile-label">Video</span>
+          <span class="tile-count">32 mục</span>
+        </div>
+        <div class="bento-tile">
+          <span class="tile-label">PDF</span>
+          <span class="tile-count">28 mục</span>
+        </div>
+        <div class="bento-tile">
+          <span class="tile-label">Ảnh</span>
+          <span class="tile-count">20 mục</span>
+        </div>
+        <div class="bento-tile">
+          <span class="tile-label">Tài liệu</span>
+          <span class="tile-count">12 mục</span>
+        </div>
+      </div>
+
+      <div class="sub-row">
+        <select class="select-box" aria-label="Lọc theo tag">
+          <option>Tất cả tag</option>
+        </select>
+        <button class="folder-toggle" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+          </svg>
+          Thư mục
+        </button>
+      </div>
+
+      <div class="cards">
+        <article class="card">
+          <div class="card-main">
+            <div class="card-kicker">
+              <span class="kind-pill audio">Nhạc</span>
+              <span class="size-text">5,4 MB</span>
+            </div>
+            <h2 class="card-title">01. Rung Chuông Chùa 2026.mp3</h2>
+            <div class="card-folder">02. Nhạc SP - CTN / RUNG CHUÔNG CHÙA</div>
+            <div class="tags">
+              <span class="tag">Nhạc SP - CTN</span>
+              <span class="tag">RUNG CHUÔNG CHÙA</span>
+              <span class="tag manual">Phật Đản</span>
+            </div>
+          </div>
+          <div class="card-foot">
+            <a class="foot-btn primary" href="#">Mở file</a>
+            <a class="foot-btn secondary" href="#">Tải về</a>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="card-main">
+            <div class="card-kicker">
+              <span class="kind-pill pdf">PDF</span>
+              <span class="size-text">1,3 MB</span>
+            </div>
+            <h2 class="card-title">Nương Chiều – Bản Sheet Nhạc.pdf</h2>
+            <div class="card-folder">00. Common / Nhạc Chờ / NHẠC HÒA TẤU</div>
+            <div class="tags">
+              <span class="tag">Common</span>
+              <span class="tag">NHẠC HÒA TẤU</span>
+            </div>
+          </div>
+          <div class="card-foot">
+            <a class="foot-btn primary" href="#">Mở file</a>
+            <a class="foot-btn secondary" href="#">Tải về</a>
+          </div>
+        </article>
+      </div>
+
+      <footer class="footer">Danh mục cập nhật lúc 2026-12-03 16:00</footer>
+    </main>
+  </body>
+</html>

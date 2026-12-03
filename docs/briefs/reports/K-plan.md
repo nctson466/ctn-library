@@ -15,12 +15,11 @@ Nâng cấp toàn bộ phần giao diện (nhìn và trải nghiệm sử dụng
 
 Cả hai phương án đều dựng từ HTML/CSS thuần (không Google Fonts, không CDN), cỡ chữ thân **16 px**, nút bấm cao **≥ 44 px**, có ảnh chụp 375 px từ file tĩnh trong `docs/briefs/reports/K-mockups/`:
 
-| Tiêu chí | **Phương án A – Giấy kinh ấm áp** *(Khuyến nghị)* | **Phương án B – Thanh tịnh trắng tối giản** |
-|---|---|---|
-| Ảnh chụp 375 px | `docs/briefs/reports/K-mockups/option-a-375px.png` | `docs/briefs/reports/K-mockups/option-b-375px.png` |
-| File HTML xem thử | `docs/briefs/reports/K-mockups/option-a.html` | `docs/briefs/reports/K-mockups/option-b.html` |
-| Cảm giác | Ấm áp, trang nghiêm như trang kinh giấy ngà; nâu gỗ trầm kết hợp xanh lá bồ đề; dịu mắt khi đọc lâu trên điện thoại | Sáng rõ tối đa, sắc nét chuẩn tối giản; xanh thiền trầm kết hợp vàng nghệ; tương phản cao nhất |
-| Bo góc & khối | Bo mềm (`14 px` thẻ, `999 px` ô tìm kiếm & chip), đổ bóng cực nhẹ (`0 1px 3px`) | Bo gọn (`12 px` thẻ, `8 px` ô tìm & chip), phẳng hoàn toàn không đổ bóng |
+| Tiêu chí | **Phương án A – Giấy kinh ấm áp** | **Phương án B – Thanh tịnh trắng tối giản** | **Phương án C – Thiền viện Xanh trầm & Vàng đồng** | **Phương án D – Tàng Kinh Các Biên tập & Bento** |
+|---|---|---|---|---|
+| Ảnh chụp 375 px | `K-mockups/option-a-375px.png` | `K-mockups/option-b-375px.png` | `K-mockups/option-c-375px.png` | `K-mockups/option-d-375px.png` |
+| File HTML xem thử | `K-mockups/option-a.html` | `K-mockups/option-b.html` | `K-mockups/option-c.html` | `K-mockups/option-d.html` |
+| Điểm nổi bật | Ấm áp kiểu giấy ngà, nâu gỗ trầm & xanh bồ đề | Sáng rõ tối giản, xanh thiền trầm | **Hero xanh ngọc trầm có họa tiết hoa sen mảnh + chỉ vàng đồng, thanh tìm kiếm nổi, vạch màu phân loại bên trái thẻ** | **Tiêu đề có chân kiểu thư viện sách (`Georgia`), lưới Bento 2×3 chọn Loại không cần vuốt ngang, thẻ 2 tầng tách dải hành động** |
 
 ### Đề xuất về chế độ tối (`prefers-color-scheme: dark`)
 - **Đề xuất mặc định**: **Chưa bật dark mode tự động** (chỉ dùng chế độ sáng dịu mắt) để màu sắc nhất quán và tránh trường hợp người lớn tuổi vô tình bật chế độ tối trên điện thoại thấy khó đọc.
