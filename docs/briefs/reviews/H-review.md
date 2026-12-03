@@ -85,3 +85,17 @@ Phần thử thật trên `CTN-Test` vẫn chờ chủ dự án.
 | Bỏ file `001` vào thùng rác → "Đã xóa", không mất dòng | Đạt, nhưng "Sửa lần cuối" bị hỏng → lỗi 4 |
 | Nhật ký ghi thời gian, số file | Đạt, nhưng cột "Sửa" luôn = 186 → lỗi 5 |
 | Cài lịch hằng giờ | Chưa thử (để sau khi sửa H-2, tránh tốn hạn mức) |
+
+---
+
+# Nghiệm thu H-2 (03/12/2026 15:34) – ĐẠT, merge vào main
+
+- `npm run check` trên bản clone sạch: 98/98 test đạt.
+- Thử thật trên `CTN-Test` sau `gas:push`:
+  - `=test.txt` hiện đúng tên (dòng `#NAME?` cũ tự sửa) – Đạt
+  - "Sửa lần cuối" của dòng "Đã xóa" tự sửa về `2026-12-03 15:22`, "Lần quét" của dòng đã xóa giữ nguyên – Đạt
+  - Đồng bộ lần 2 không đổi gì: Nhật ký 0 thêm / 0 sửa / 0 xóa – Đạt
+  - Cài lịch hằng giờ: lần 1 "Đã cài", lần 2 "đã được cài trước đó" – Đạt
+- Ghi chú: lúc 15:33 ô `ROOT_FOLDER_ID` bị trống (không do code: setup chỉ thêm khóa thiếu). PM đã điền lại.
+- Đã bỏ vào thùng rác các file thử `=test.txt`, `001` và thư mục "Thử H đổi tên"; lượt đồng bộ sau sẽ đánh dấu
+  "Đã xóa".
