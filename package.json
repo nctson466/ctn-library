@@ -1,0 +1,32 @@
+{
+  "name": "ctn-library",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "format:check": "prettier --check .",
+    "format": "prettier --write .",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm run lint && npm run format:check && npm run test",
+    "gas:build": "node apps-script/build.mjs",
+    "gas:push": "node apps-script/push.mjs",
+    "gas:deploy": "node apps-script/push.mjs --deploy"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.22.0",
+    "@types/google-apps-script": "^1.0.95",
+    "@types/node": "^22.13.10",
+    "esbuild": "^0.25.1",
+    "eslint": "^9.22.0",
+    "eslint-config-prettier": "^10.1.1",
+    "prettier": "^3.5.3",
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.26.1",
+    "vitest": "^3.0.9"
+  }
+}
