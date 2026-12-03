@@ -30,6 +30,8 @@ describe('apps-script build', () => {
       'syncLibraryConfirmMassDelete',
       'continueSync',
       'installHourlyTrigger',
+      'getCatalog',
+      'refreshWebCatalog',
     ];
     for (const fnName of expectedGlobals) {
       expect(code).toContain(`function ${fnName}(`);
@@ -37,8 +39,10 @@ describe('apps-script build', () => {
 
     const html = readFileSync(htmlPath, 'utf8');
     expect(html).toContain('Kho tài nguyên CTN');
+    expect(html).not.toContain('/* CLIENT_CSS */');
     expect(html).not.toContain('/* CLIENT_JS */');
-    expect(html).toContain('statusEl');
+    expect(html).toContain('.app-header');
+    expect(html).toContain('searchInput');
 
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
       timeZone: string;
