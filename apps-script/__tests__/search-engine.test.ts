@@ -190,9 +190,11 @@ describe('search-engine', () => {
     expect(createdTags).not.toContain('script');
     expect(createdTags).not.toContain('svg');
 
-    // Title textContent holds the exact literal XSS string
-    const body = card.children[1]!;
-    const title = body.children[0]!;
+    // Title textContent holds the exact literal XSS string (card > card-main > card-top > card-body > h2.card-title)
+    const main = card.children[0]!;
+    const top = main.children[0]!;
+    const body = top.children[1]!;
+    const title = body.children[1]!;
     expect(title.textContent).toBe('<img src=x onerror=alert(1)><script>evil()</script>.jpg');
   });
 
