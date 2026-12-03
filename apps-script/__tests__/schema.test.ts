@@ -11,7 +11,9 @@ import {
   computeTextFormatRanges,
   computeUnprotectedTagRange,
   findMissingConfigRows,
+  fromSheetText,
   reconcileHeaders,
+  toSheetText,
 } from '../src/sheet/schema';
 
 describe('sheet schema', () => {
@@ -122,14 +124,12 @@ describe('sheet schema', () => {
   });
 
   describe('computeTextFormatRanges', () => {
-    it('groups contiguous text columns on Danh mục and skips numeric/date columns', () => {
+    it('groups contiguous text columns on Danh mục (including Sửa lần cuối & Lần quét) and skips numeric Kích thước (MB)', () => {
       const ranges = computeTextFormatRanges(CATALOG_HEADERS, CATALOG_TEXT_HEADERS, 500);
-      // Cols 1..6 (Drive ID..Tag thêm), col 8 (MD5), col 10 (Trạng thái), col 12 (Link)
+      // Cols 1..6 (Drive ID..Tag thêm), cols 8..12 (MD5..Link); col 7 (Kích thước MB) stays numeric
       expect(ranges).toEqual([
         { startRow: 2, startCol: 1, numRows: 499, numCols: 6 },
-        { startRow: 2, startCol: 8, numRows: 499, numCols: 1 },
-        { startRow: 2, startCol: 10, numRows: 499, numCols: 1 },
-        { startRow: 2, startCol: 12, numRows: 499, numCols: 1 },
+        { startRow: 2, startCol: 8, numRows: 499, numCols: 5 },
       ]);
     });
 
@@ -140,6 +140,25 @@ describe('sheet schema', () => {
         { startRow: 2, startCol: 1, numRows: 49, numCols: 1 },
         { startRow: 2, startCol: 5, numRows: 49, numCols: 4 },
       ]);
+    });
+  });
+
+  describe('toSheetText & fromSheetText', () => {
+    it('escapes formula-prefixed strings (=, +, -, @) and leaves normal strings unchanged', () => {
+      expect(toSheetText('=test.txt')).toBe("'=test.txt");
+      expect(toSheetText('+84912345678')).toBe("'+84912345678");
+      expect(toSheetText('- bài 1')).toBe("'- bài 1");
+      expect(toSheetText('@abc')).toBe("'@abc");
+      expect(toSheetText('001')).toBe('001');
+      expect(toSheetText('1-2')).toBe('1-2');
+      expect(toSheetText('')).toBe('');
+    });
+
+    it('restores original text via fromSheetText without leading apostrophe', () => {
+      for (const raw of ['=test.txt', '+84912345678', '- bài 1', '@abc', '001']) {
+        expect(fromSheetText(toSheetText(raw))).toBe(raw);
+        expect(fromSheetText(raw)).toBe(raw);
+      }
     });
   });
 });

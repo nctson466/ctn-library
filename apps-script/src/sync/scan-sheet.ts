@@ -1,5 +1,5 @@
 import type { FileKind } from '../../../src/shared/files';
-import { SCAN_COL_COUNT } from '../sheet/schema';
+import { SCAN_COL_COUNT, fromSheetText, toSheetText } from '../sheet/schema';
 import type { QueueEntry, ScannedFile } from './types';
 
 export const SCAN_ROW_FILE = 'F';
@@ -25,19 +25,26 @@ export function serializeScanBatch(
     rows.push(
       padRow([
         SCAN_ROW_FILE,
-        f.id,
-        f.name,
-        f.kind,
-        f.folder,
-        f.autoTags,
+        toSheetText(f.id),
+        toSheetText(f.name),
+        toSheetText(f.kind),
+        toSheetText(f.folder),
+        toSheetText(f.autoTags),
         String(f.sizeBytes),
-        f.md5,
-        f.modifiedTime,
+        toSheetText(f.md5),
+        toSheetText(f.modifiedTime),
       ]),
     );
   }
   for (const q of queue) {
-    rows.push(padRow([SCAN_ROW_QUEUE, q.folderId, q.folderPath, q.pageToken]));
+    rows.push(
+      padRow([
+        SCAN_ROW_QUEUE,
+        toSheetText(q.folderId),
+        toSheetText(q.folderPath),
+        toSheetText(q.pageToken),
+      ]),
+    );
   }
   return rows;
 }
@@ -62,14 +69,14 @@ export function deserializeQueueRows(rows: readonly (readonly unknown[])[]): Que
     if (tag !== SCAN_ROW_QUEUE) {
       continue;
     }
-    const folderId = String(row[1] ?? '').trim();
+    const folderId = fromSheetText(row[1]).trim();
     if (!folderId) {
       continue;
     }
     queue.push({
       folderId,
-      folderPath: String(row[2] ?? ''),
-      pageToken: String(row[3] ?? ''),
+      folderPath: fromSheetText(row[2]),
+      pageToken: fromSheetText(row[3]),
     });
   }
   return queue;
@@ -82,20 +89,20 @@ export function deserializeScanFiles(rows: readonly (readonly unknown[])[]): Sca
     if (tag !== SCAN_ROW_FILE) {
       continue;
     }
-    const id = String(row[1] ?? '').trim();
+    const id = fromSheetText(row[1]).trim();
     if (!id) {
       continue;
     }
     const sizeNum = Number(row[6] ?? 0);
     files.push({
       id,
-      name: String(row[2] ?? ''),
-      kind: (String(row[3] ?? 'other') as FileKind) || 'other',
-      folder: String(row[4] ?? ''),
-      autoTags: String(row[5] ?? ''),
+      name: fromSheetText(row[2]),
+      kind: (fromSheetText(row[3]) as FileKind) || 'other',
+      folder: fromSheetText(row[4]),
+      autoTags: fromSheetText(row[5]),
       sizeBytes: Number.isFinite(sizeNum) && sizeNum > 0 ? sizeNum : 0,
-      md5: String(row[7] ?? ''),
-      modifiedTime: String(row[8] ?? ''),
+      md5: fromSheetText(row[7]),
+      modifiedTime: fromSheetText(row[8]),
     });
   }
   return files;

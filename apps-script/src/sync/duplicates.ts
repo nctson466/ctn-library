@@ -1,3 +1,4 @@
+import { toSheetText } from '../sheet/schema';
 import { buildDriveViewLink, bytesToMB } from './merge';
 import type { CellValue, DuplicateGroupRow, ScannedFile } from './types';
 
@@ -67,5 +68,14 @@ export function buildDuplicateRows(files: readonly ScannedFile[]): DuplicateGrou
 }
 
 export function duplicateRowsToSheetValues(rows: readonly DuplicateGroupRow[]): CellValue[][] {
-  return rows.map((r) => [r.md5, r.sizeMB, r.count, r.wastedMB, r.id, r.name, r.folder, r.link]);
+  return rows.map((r) => [
+    toSheetText(r.md5),
+    r.sizeMB,
+    r.count,
+    r.wastedMB,
+    toSheetText(r.id),
+    toSheetText(r.name),
+    toSheetText(r.folder),
+    toSheetText(r.link),
+  ]);
 }

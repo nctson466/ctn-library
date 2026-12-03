@@ -50,7 +50,9 @@ export const CATALOG_TEXT_HEADERS = [
   'Tag tự động',
   MANUAL_TAG_HEADER,
   'MD5',
+  'Sửa lần cuối',
   'Trạng thái',
+  'Lần quét',
   'Link',
 ] as const;
 
@@ -187,6 +189,31 @@ export function findMissingConfigRows(
 ): ConfigRow[] {
   const existingSet = new Set(existingKeys.map((k) => String(k ?? '').trim()).filter(Boolean));
   return defaultRows.filter(([key]) => !existingSet.has(key));
+}
+
+const FORMULA_PREFIX_RE = /^[=+\-@]/;
+
+/**
+ * Escapes strings starting with '=', '+', '-', or '@' with a leading apostrophe so
+ * Google Sheets setValues() stores them as literal text instead of evaluating formulas.
+ */
+export function toSheetText(value: string): string {
+  if (!value) {
+    return '';
+  }
+  return FORMULA_PREFIX_RE.test(value) ? `'${value}` : value;
+}
+
+/**
+ * Reverses toSheetText() when reading back in-memory/mocked values (Google Sheets
+ * itself strips the display apostrophe when returning values from getValues()).
+ */
+export function fromSheetText(value: unknown): string {
+  if (value === null || value === undefined) {
+    return '';
+  }
+  const str = String(value);
+  return str.startsWith("'") && FORMULA_PREFIX_RE.test(str.slice(1)) ? str.slice(1) : str;
 }
 
 /**

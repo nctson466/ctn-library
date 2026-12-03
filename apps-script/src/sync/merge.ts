@@ -1,4 +1,5 @@
-import { ITEM_STATUS, MANUAL_TAG_HEADER } from '../sheet/schema';
+import { ITEM_STATUS, MANUAL_TAG_HEADER, fromSheetText, toSheetText } from '../sheet/schema';
+import { formatVietnamTime } from './state';
 import type { CellValue, MergeOptions, MergeResult, ScannedFile } from './types';
 
 export function buildDriveViewLink(fileId: string): string {
@@ -45,17 +46,17 @@ function buildManagedFieldMap(
   scanTimeStr: string,
 ): Record<string, CellValue> {
   return {
-    'Drive ID': file.id,
-    Tên: file.name,
-    Loại: file.kind,
-    'Thư mục': file.folder,
-    'Tag tự động': file.autoTags,
+    'Drive ID': toSheetText(file.id),
+    Tên: toSheetText(file.name),
+    Loại: toSheetText(file.kind),
+    'Thư mục': toSheetText(file.folder),
+    'Tag tự động': toSheetText(file.autoTags),
     'Kích thước (MB)': bytesToMB(file.sizeBytes),
-    MD5: file.md5,
-    'Sửa lần cuối': file.modifiedTime,
-    'Trạng thái': status,
-    'Lần quét': scanTimeStr,
-    Link: buildDriveViewLink(file.id),
+    MD5: toSheetText(file.md5),
+    'Sửa lần cuối': toSheetText(file.modifiedTime),
+    'Trạng thái': toSheetText(status),
+    'Lần quét': toSheetText(scanTimeStr),
+    Link: toSheetText(buildDriveViewLink(file.id)),
   };
 }
 
@@ -70,11 +71,59 @@ const COMPARE_HEADERS = [
   'Trạng thái',
 ] as const;
 
-function normalizeCellForCompare(value: unknown): string {
-  if (value === null || value === undefined) {
+const DATE_HEADERS = new Set<string>(['Sửa lần cuối', 'Lần quét']);
+const VN_DATETIME_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
+
+/**
+ * Converts a cell read from Google Sheets into a clean CellValue:
+ * - Date objects (e.g. from previously unformatted timestamp cells) -> yyyy-MM-dd HH:mm (UTC+7)
+ * - Previously corrupted JS Date.toString() strings in date columns -> yyyy-MM-dd HH:mm (UTC+7)
+ * - Formula-prefixed strings -> escaped via toSheetText() when written back
+ */
+export function coerceExistingCell(value: unknown, header: string): CellValue {
+  if (value === null || value === undefined || value === '') {
     return '';
   }
-  return String(value).trim();
+  if (value instanceof Date) {
+    return formatVietnamTime(value);
+  }
+  if (typeof value === 'number') {
+    return value;
+  }
+  const str = fromSheetText(value);
+  if (DATE_HEADERS.has(header) && str && !VN_DATETIME_RE.test(str.trim())) {
+    const parsed = new Date(str);
+    if (!Number.isNaN(parsed.getTime())) {
+      return formatVietnamTime(parsed);
+    }
+  }
+  return toSheetText(str);
+}
+
+/**
+ * Normalizes a cell value for change detection so equivalent representations
+ * (e.g. number 11.06 vs "11,06" vs "11.06", Date object vs "2026-12-03 15:22",
+ * or "'=test.txt" vs "=test.txt") are not falsely counted as updates.
+ */
+export function normalizeCellForCompare(value: unknown, header: string): string {
+  if (value === null || value === undefined || value === '') {
+    return '';
+  }
+  if (header === 'Kích thước (MB)') {
+    const num = typeof value === 'number' ? value : Number(String(value).trim().replace(',', '.'));
+    return Number.isFinite(num) ? String(Number(num.toFixed(2))) : String(value).trim();
+  }
+  if (DATE_HEADERS.has(header)) {
+    if (value instanceof Date) {
+      return formatVietnamTime(value);
+    }
+    const str = fromSheetText(value).trim();
+    if (VN_DATETIME_RE.test(str)) {
+      return str;
+    }
+    return str;
+  }
+  return fromSheetText(value).trim();
 }
 
 export function isMassDeleteTriggered(
@@ -163,11 +212,10 @@ export function mergeCatalog(
   let restored = 0;
 
   for (const row of existingRows) {
-    const id = String(row[idColIdx] ?? '').trim();
-    const currentRowCells: CellValue[] = trimmedHeaders.map((_, colIdx) => {
-      const val = row[colIdx];
-      return typeof val === 'number' ? val : String(val ?? '');
-    });
+    const id = fromSheetText(row[idColIdx]).trim();
+    const currentRowCells: CellValue[] = trimmedHeaders.map((header, colIdx) =>
+      coerceExistingCell(row[colIdx], header),
+    );
 
     if (!id) {
       leftBlock.push(currentRowCells.slice(0, split.leftCount));
@@ -193,7 +241,8 @@ export function mergeCatalog(
           const nextVal = fieldMap[header]!;
           if (
             (COMPARE_HEADERS as readonly string[]).includes(header) &&
-            normalizeCellForCompare(row[colIdx]) !== normalizeCellForCompare(nextVal)
+            normalizeCellForCompare(row[colIdx], header) !==
+              normalizeCellForCompare(nextVal, header)
           ) {
             rowChanged = true;
           }

@@ -158,43 +158,40 @@ describe('sync state & resilience logic', () => {
   });
 
   describe('_scan serialization and boundary check', () => {
-    it('serializes files + queue into fixed-width rectangular rows and round-trips cleanly', () => {
-      const batch = serializeScanBatch(
-        [
-          {
-            id: 'f1',
-            name: '=test.txt',
-            kind: 'doc',
-            folder: '00. Common',
-            autoTags: 'Common',
-            sizeBytes: 1234,
-            md5: '12345678901234567890123456789012',
-            modifiedTime: '2026-12-03 10:00',
-          },
-        ],
-        [{ folderId: 'dir2', folderPath: '01. Nhạc', pageToken: 'tok_2' }],
-      );
+    it('serializes formula-prefixed names safely into _scan and deserializes back to original names', () => {
+      const dangerousNames = ['=test.txt', '+84912345678', '- bài 1', '@abc'];
+      const files = dangerousNames.map((name, idx) => ({
+        id: `f${idx}`,
+        name,
+        kind: 'doc' as const,
+        folder: '00. Common',
+        autoTags: 'Common',
+        sizeBytes: 1234,
+        md5: '12345678901234567890123456789012',
+        modifiedTime: '2026-12-03 10:00',
+      }));
 
-      expect(batch).toHaveLength(2);
-      expect(batch[0]).toHaveLength(9);
-      expect(batch[1]).toHaveLength(9);
-      expect(batch[0]?.[0]).toBe(SCAN_ROW_FILE);
-      expect(batch[1]?.[0]).toBe(SCAN_ROW_QUEUE);
-
-      expect(deserializeScanFiles(batch)).toEqual([
-        {
-          id: 'f1',
-          name: '=test.txt',
-          kind: 'doc',
-          folder: '00. Common',
-          autoTags: 'Common',
-          sizeBytes: 1234,
-          md5: '12345678901234567890123456789012',
-          modifiedTime: '2026-12-03 10:00',
-        },
+      const batch = serializeScanBatch(files, [
+        { folderId: 'dir2', folderPath: '- Thư mục', pageToken: 'tok_2' },
       ]);
+
+      expect(batch).toHaveLength(5);
+      expect(batch[0]).toHaveLength(9);
+      expect(batch[4]).toHaveLength(9);
+      expect(batch[0]?.[0]).toBe(SCAN_ROW_FILE);
+      expect(batch[4]?.[0]).toBe(SCAN_ROW_QUEUE);
+
+      // Serialized cells for formula-prefixed names are escaped with leading apostrophe
+      expect(batch[0]?.[2]).toBe("'=test.txt");
+      expect(batch[1]?.[2]).toBe("'+84912345678");
+      expect(batch[2]?.[2]).toBe("'- bài 1");
+      expect(batch[3]?.[2]).toBe("'@abc");
+      expect(batch[4]?.[2]).toBe("'- Thư mục");
+
+      // Deserialized values restore exact original strings without apostrophe
+      expect(deserializeScanFiles(batch)).toEqual(files);
       expect(deserializeQueueRows(batch)).toEqual([
-        { folderId: 'dir2', folderPath: '01. Nhạc', pageToken: 'tok_2' },
+        { folderId: 'dir2', folderPath: '- Thư mục', pageToken: 'tok_2' },
       ]);
     });
 

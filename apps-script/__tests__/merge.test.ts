@@ -166,8 +166,8 @@ describe('mergeCatalog', () => {
     expect(result.stats.markedDeleted).toBe(0);
   });
 
-  it('preserves dangerous sheet strings verbatim (001, 1-2, =abc, =test.txt, +84..., - bài 1, numeric MD5)', () => {
-    const dangerousNames = ['001', '1-2', '=abc', '=test.txt', '+84912345678', '- bài 1'];
+  it('escapes formula-prefixed names (=, +, -, @) and preserves numeric-like names & MD5 verbatim', () => {
+    const dangerousNames = ['001', '1-2', '=abc', '=test.txt', '+84912345678', '- bài 1', '@abc'];
     const numericMd5 = '12345678901234567890123456789012';
     const scanned = dangerousNames.map((name, idx) =>
       makeFile({
@@ -184,11 +184,131 @@ describe('mergeCatalog', () => {
       confirmMassDelete: false,
     });
 
-    expect(result.appendedRows.map((r) => r[1])).toEqual(dangerousNames);
+    expect(result.appendedRows.map((r) => r[1])).toEqual([
+      '001',
+      '1-2',
+      "'=abc",
+      "'=test.txt",
+      "'+84912345678",
+      "'- bài 1",
+      "'@abc",
+    ]);
     for (const row of result.appendedRows) {
       expect(typeof row[1]).toBe('string');
       expect(row[7]).toBe(numericMd5);
       expect(typeof row[7]).toBe('string');
     }
+  });
+
+  it('repairs #NAME? formula error row back to escaped =test.txt and converts Date objects in Sửa lần cuối to yyyy-MM-dd HH:mm', () => {
+    const formulaFile = makeFile({
+      id: 'id-formula',
+      name: '=test.txt',
+      modifiedTime: '2026-12-03 15:22',
+    });
+    const deletedFile = makeFile({
+      id: 'id-deleted',
+      name: '001',
+      modifiedTime: '2026-12-03 15:22',
+    });
+    const jsDate = new Date('2026-12-03T08:22:00.000Z'); // 15:22 UTC+7
+
+    const existingRows = [
+      // Previously broken #NAME? row
+      [
+        'id-formula',
+        '#NAME?',
+        'audio',
+        '00. Common',
+        'Common',
+        '',
+        2,
+        'abc123',
+        jsDate,
+        ITEM_STATUS.ACTIVE,
+        jsDate,
+        buildDriveViewLink('id-formula'),
+      ],
+      // Deleted row whose Sửa lần cuối was read as JS Date object
+      [
+        'id-deleted',
+        '001',
+        'audio',
+        '00. Common',
+        'Common',
+        '',
+        2,
+        'abc123',
+        jsDate,
+        ITEM_STATUS.DELETED,
+        'Thu Dec 03 2026 15:22:00 GMT+0700 (Giờ Đông Dương)',
+        buildDriveViewLink('id-deleted'),
+      ],
+    ];
+
+    const result = mergeCatalog(CATALOG_HEADERS, existingRows, [formulaFile], {
+      scanTimeStr: '2026-12-03 16:00',
+      deleteThresholdPercent: 20,
+      deleteThresholdCount: 200,
+      confirmMassDelete: false,
+    });
+
+    // #NAME? row is counted as updated and overwritten with "'=test.txt"
+    expect(result.stats.updated).toBe(1);
+    expect(result.leftBlock[0]?.[1]).toBe("'=test.txt");
+    // Deleted row's Sửa lần cuối & Lần quét are repaired to yyyy-MM-dd HH:mm (never JS Date.toString)
+    // rightBlock indices: 0=Kích thước, 1=MD5, 2=Sửa lần cuối, 3=Trạng thái, 4=Lần quét, 5=Link
+    expect(result.rightBlock[1]?.[2]).toBe('2026-12-03 15:22');
+    expect(result.rightBlock[1]?.[4]).toBe('2026-12-03 15:22');
+    expect(deletedFile.id).toBe('id-deleted');
+  });
+
+  it('reports updated = 0 on consecutive identical syncs (even with Date objects, comma decimals, and escaped names)', () => {
+    const files = [
+      makeFile({
+        id: 'id-a',
+        name: '=test.txt',
+        sizeBytes: Math.round(11.06 * 1024 * 1024),
+        modifiedTime: '2026-12-03 15:22',
+      }),
+      makeFile({
+        id: 'id-b',
+        name: '001',
+        sizeBytes: 2 * 1024 * 1024,
+        modifiedTime: '2026-12-03 15:22',
+      }),
+    ];
+
+    // First sync onto empty sheet
+    const first = mergeCatalog(CATALOG_HEADERS, [], files, {
+      scanTimeStr: '2026-12-03 15:25',
+      deleteThresholdPercent: 20,
+      deleteThresholdCount: 200,
+      confirmMassDelete: false,
+    });
+    expect(first.stats.added).toBe(2);
+    expect(first.stats.updated).toBe(0);
+
+    // Simulate Sheet returning stripped apostrophe, Vietnamese comma decimal "11,06", and Date object
+    const sheetAfterFirst = first.appendedRows.map((row, idx) => {
+      const copy = [...row] as unknown[];
+      if (idx === 0) {
+        copy[1] = '=test.txt';
+        copy[6] = '11,06';
+        copy[8] = new Date('2026-12-03T08:22:00.000Z');
+      }
+      return copy;
+    });
+
+    // Second sync with identical Drive data and a newer Lần quét timestamp
+    const second = mergeCatalog(CATALOG_HEADERS, sheetAfterFirst, files, {
+      scanTimeStr: '2026-12-03 16:00',
+      deleteThresholdPercent: 20,
+      deleteThresholdCount: 200,
+      confirmMassDelete: false,
+    });
+    expect(second.stats.added).toBe(0);
+    expect(second.stats.updated).toBe(0);
+    expect(second.stats.markedDeleted).toBe(0);
   });
 });
