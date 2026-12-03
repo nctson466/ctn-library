@@ -85,14 +85,24 @@ npm run gas:push
 | `npm run check`      | Chạy `typecheck` + `lint` + `format:check` + `test`                                |
 | `npm run gas:build`  | Build TypeScript thành `apps-script/dist/Code.js`, `index.html`, `appsscript.json` |
 | `npm run gas:push`   | Build và đẩy code lên Apps Script (`clasp push -f`)                                |
-| `npm run gas:deploy` | Build, đẩy code và deploy lần đầu (`clasp deploy`)                                 |
+| `npm run gas:deploy` | Build, đẩy code và cập nhật Web App giữ nguyên link (`apps-script/deploy.mjs`)     |
 
-> **Lưu ý khi cập nhật Web App các lần sau:**
-> Lần deploy đầu tiên sẽ trả về một `deploymentId` — hãy ghi lại ID này. Các lần cập nhật web sau **luôn** chạy:
+> **Deploy Web App & cập nhật giữ nguyên link web:**
 >
-> ```powershell
-> npm run gas:push
-> clasp deploy --deploymentId <DEPLOYMENT_ID> --description "v2"
-> ```
+> - `DEPLOYMENT_ID`: `AKfycbxAcdRcL5DAqj4rLHw24xVAX5Uqpy-2xS67cVSZuZECPWLhCVzAzA3bQ997hx4XC2yfwg`
+> - **Link web**: https://script.google.com/macros/s/AKfycbxAcdRcL5DAqj4rLHw24xVAX5Uqpy-2xS67cVSZuZECPWLhCVzAzA3bQ997hx4XC2yfwg/exec
 >
-> để **giữ nguyên đường link web** cho mọi thành viên (chạy `clasp deploy` không có `--deploymentId` sẽ sinh ra link mới).
+> - **Cập nhật nhanh (tự build, push và deploy giữ nguyên link)**:
+>
+>   ```powershell
+>   npm run gas:deploy
+>   ```
+>
+>   Hoặc chạy thủ công:
+>
+>   ```powershell
+>   npm run gas:push
+>   clasp deploy --deploymentId AKfycbxAcdRcL5DAqj4rLHw24xVAX5Uqpy-2xS67cVSZuZECPWLhCVzAzA3bQ997hx4XC2yfwg --description "vN"
+>   ```
+>
+>   _(Luôn truyền `--deploymentId`; nếu chạy `clasp deploy` không có cờ này, Google sẽ tạo một đường link mới.)_

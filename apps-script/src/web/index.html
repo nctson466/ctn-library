@@ -5,43 +5,88 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Kho tài nguyên CTN</title>
     <style>
-      body {
-        font-family:
-          system-ui,
-          -apple-system,
-          BlinkMacSystemFont,
-          'Segoe UI',
-          sans-serif;
-        margin: 0;
-        padding: 24px 16px;
-        background: #f8f7f4;
-        color: #1f2937;
-      }
-      main {
-        max-width: 640px;
-        margin: 0 auto;
-        background: #ffffff;
-        border: 1px solid #e5e7eb;
-        border-radius: 12px;
-        padding: 24px;
-      }
-      h1 {
-        margin: 0 0 8px;
-        font-size: 1.5rem;
-      }
-      p {
-        margin: 0;
-        color: #4b5563;
-        line-height: 1.5;
-      }
       /* CLIENT_CSS */
     </style>
   </head>
   <body>
-    <main>
-      <h1>Kho tài nguyên CTN</h1>
-      <p id="status">Trang tìm kiếm đang được khởi tạo.</p>
+    <header class="app-header">
+      <div class="header-top">
+        <h1 class="app-title">Kho tài nguyên CTN</h1>
+        <span id="resultCount" class="result-count">Đang tải…</span>
+      </div>
+      <div class="search-wrap">
+        <input
+          id="searchInput"
+          class="search-input"
+          type="search"
+          placeholder="Tìm không dấu, ví dụ: rung chuong, kinh hoa..."
+          autocomplete="off"
+          aria-label="Tìm kiếm tài nguyên"
+        />
+        <button id="clearSearchBtn" class="search-clear" type="button" aria-label="Xóa từ khóa">
+          ×
+        </button>
+      </div>
+    </header>
+
+    <main class="container">
+      <section class="filters-bar" aria-label="Bộ lọc">
+        <div id="kindChips" class="kind-chips"></div>
+        <div class="secondary-filters">
+          <select id="tagSelect" class="tag-select" aria-label="Lọc theo tag">
+            <option value="">Tất cả tag</option>
+          </select>
+          <button id="toggleFoldersBtn" class="btn-link" type="button">Duyệt thư mục</button>
+          <button id="resetAllBtn" class="btn-link hidden" type="button">Xóa bộ lọc</button>
+        </div>
+        <div id="activeBadges" class="active-badges"></div>
+      </section>
+
+      <section id="folderPanel" class="folder-panel hidden" aria-label="Duyệt theo thư mục">
+        <div id="breadcrumbs" class="breadcrumbs"></div>
+        <div id="folderList" class="folder-list"></div>
+      </section>
+
+      <details class="help-box">
+        <summary>Chưa mở được file? Hướng dẫn xin quyền truy cập</summary>
+        <p>
+          Bạn chưa có quyền xem kho nếu khi bấm <strong>Mở</strong> hoặc <strong>Tải về</strong>,
+          Google Drive báo <em>"Bạn cần quyền truy cập"</em>. Hãy liên hệ Ban quản trị đạo tràng CTN
+          (gửi email Google bạn đang đăng nhập) để được chia sẻ quyền xem thư mục
+          <strong>CTN-Library</strong>.
+        </p>
+      </details>
+
+      <div id="loadingBox" class="results-list" aria-live="polite">
+        <div class="state-box">Đang tải danh mục…</div>
+        <div class="skeleton-card"></div>
+        <div class="skeleton-card"></div>
+        <div class="skeleton-card"></div>
+      </div>
+
+      <div id="errorBox" class="state-box error hidden" role="alert">
+        <div>Không tải được danh mục, hãy tải lại trang.</div>
+        <p class="error-hint">
+          Nếu trình duyệt đang đăng nhập nhiều tài khoản Google, hãy mở link này trong cửa sổ ẩn
+          danh (hoặc đăng xuất bớt) rồi đăng nhập bằng tài khoản đã được chia sẻ kho.
+        </p>
+        <button id="retryBtn" class="state-btn" type="button">Tải lại</button>
+      </div>
+
+      <div id="emptyBox" class="state-box hidden">
+        <div>Không tìm thấy. Thử gõ ít chữ hơn hoặc bỏ bộ lọc.</div>
+        <button id="emptyResetBtn" class="state-btn" type="button">Xóa bộ lọc</button>
+      </div>
+
+      <section id="resultsList" class="results-list hidden" aria-live="polite"></section>
+
+      <div id="loadMoreWrap" class="load-more-wrap hidden">
+        <button id="loadMoreBtn" class="state-btn" type="button">Xem thêm</button>
+      </div>
+
+      <footer id="footerText" class="app-footer"></footer>
     </main>
+
     <script>
       /* CLIENT_JS */
     </script>

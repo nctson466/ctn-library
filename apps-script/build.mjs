@@ -14,7 +14,27 @@ export const GLOBAL_FUNCTIONS = [
   { name: 'syncLibraryConfirmMassDelete', params: '' },
   { name: 'continueSync', params: '' },
   { name: 'installHourlyTrigger', params: '' },
+  { name: 'getCatalog', params: '' },
+  { name: 'refreshWebCatalog', params: '' },
 ];
+
+/**
+ * Apps Script HtmlService strips `//` to end-of-line in inline <script>/<style> blocks
+ * even inside string literals. Fail the build immediately if any `//` remains.
+ */
+function assertNoDoubleSlash(content, label) {
+  const idx = content.indexOf('//');
+  if (idx < 0) {
+    return;
+  }
+  const before = content.slice(0, idx);
+  const line = before.split('\n').length;
+  const col = idx - before.lastIndexOf('\n');
+  const snippet = content.slice(Math.max(0, idx - 30), Math.min(content.length, idx + 40));
+  throw new Error(
+    `[gas:build] Phát hiện chuỗi "//" trong ${label} tại dòng ${line}, cột ${col} (HtmlService sẽ xóa tới cuối dòng gây SyntaxError): ...${snippet}...`,
+  );
+}
 
 export async function buildAppsScript() {
   mkdirSync(distDir, { recursive: true });
@@ -36,19 +56,28 @@ export async function buildAppsScript() {
 
   writeFileSync(resolve(distDir, 'Code.js'), `${serverCode}\n${footer}\n`, 'utf8');
 
-  // 2. Bundle client code and inline into index.html
+  // 2. Bundle client code (minifySyntax + minifyWhitespace + legalComments: 'none' strips all // comments)
   const clientResult = await esbuild.build({
     entryPoints: [resolve(__dirname, 'src/web/client.ts')],
     bundle: true,
     format: 'iife',
     target: 'es2019',
+    minifySyntax: true,
+    minifyWhitespace: true,
+    legalComments: 'none',
     write: false,
   });
 
   const clientCode = clientResult.outputFiles[0]?.text ?? '';
+  assertNoDoubleSlash(clientCode, 'client JS (<script>)');
+
+  const clientCssRaw = readFileSync(resolve(__dirname, 'src/web/styles.css'), 'utf8');
+  const clientCss = clientCssRaw.replace(/\/\*[\s\S]*?\*\//g, '').trim();
+  assertNoDoubleSlash(clientCss, 'client CSS (<style>)');
+
   const htmlTemplate = readFileSync(resolve(__dirname, 'src/web/index.html'), 'utf8');
   const htmlOutput = htmlTemplate
-    .replace('/* CLIENT_CSS */', '')
+    .replace('/* CLIENT_CSS */', () => clientCss)
     .replace('/* CLIENT_JS */', () => clientCode);
 
   writeFileSync(resolve(distDir, 'index.html'), htmlOutput, 'utf8');

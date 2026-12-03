@@ -8,6 +8,7 @@ import {
   SPREADSHEET_ID_PROPERTY,
 } from '../sheet/schema';
 import { applySheetProtection, applyTextFormatting, ensureSheetHeaders } from '../sheet/setup';
+import { refreshCatalogCacheImpl } from '../web/catalog-service';
 import { listFolderChildren, verifyRootFolder } from './drive-client';
 import { buildDuplicateRows, duplicateRowsToSheetValues } from './duplicates';
 import { mergeCatalog } from './merge';
@@ -319,6 +320,14 @@ function executeMergePhase(
   clearScanSheet(ss);
   clearSyncState();
   deleteContinueTriggers();
+
+  // Warm web catalog cache immediately after merge (including when no rows changed,
+  // so manual "Tag thêm" edits propagate within the hourly sync cycle).
+  try {
+    refreshCatalogCacheImpl(ss);
+  } catch (err) {
+    console.warn('[CTN sync] Không làm nóng được cache trang web (không ảnh hưởng đồng bộ):', err);
+  }
 
   showToast(
     ss,

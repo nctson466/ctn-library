@@ -1,5 +1,5 @@
 export { normalize } from './normalize';
-export { kindFromName, isIgnoredFile, type FileKind } from './files';
+export { FILE_KINDS, kindFromName, isIgnoredFile, type FileKind } from './files';
 export { tagsFromPath, stripNumberPrefix } from './tagging';
 export {
   toSearchText,
