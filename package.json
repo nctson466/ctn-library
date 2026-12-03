@@ -15,7 +15,7 @@
     "check": "npm run typecheck && npm run lint && npm run format:check && npm run test",
     "gas:build": "node apps-script/build.mjs",
     "gas:push": "node apps-script/push.mjs",
-    "gas:deploy": "node apps-script/push.mjs --deploy"
+    "gas:deploy": "node apps-script/deploy.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.22.0",

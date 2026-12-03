@@ -85,24 +85,24 @@ npm run gas:push
 | `npm run check`      | Chạy `typecheck` + `lint` + `format:check` + `test`                                |
 | `npm run gas:build`  | Build TypeScript thành `apps-script/dist/Code.js`, `index.html`, `appsscript.json` |
 | `npm run gas:push`   | Build và đẩy code lên Apps Script (`clasp push -f`)                                |
-| `npm run gas:deploy` | Build, đẩy code và deploy lần đầu (`clasp deploy`)                                 |
+| `npm run gas:deploy` | Build, đẩy code và cập nhật Web App giữ nguyên link (`apps-script/deploy.mjs`)     |
 
-> **Deploy Web App lần đầu & cập nhật giữ nguyên link web:**
+> **Deploy Web App & cập nhật giữ nguyên link web:**
 >
-> - **Lần đầu tiên**:
+> - `DEPLOYMENT_ID`: `AKfycbxAcdRcL5DAqj4rLHw24xVAX5Uqpy-2xS67cVSZuZECPWLhCVzAzA3bQ997hx4XC2yfwg`
+> - **Link web**: https://script.google.com/macros/s/AKfycbxAcdRcL5DAqj4rLHw24xVAX5Uqpy-2xS67cVSZuZECPWLhCVzAzA3bQ997hx4XC2yfwg/exec
+>
+> - **Cập nhật nhanh (tự build, push và deploy giữ nguyên link)**:
+>
+>   ```powershell
+>   npm run gas:deploy
+>   ```
+>
+>   Hoặc chạy thủ công:
 >
 >   ```powershell
 >   npm run gas:push
->   clasp deploy --description "v1"
+>   clasp deploy --deploymentId AKfycbxAcdRcL5DAqj4rLHw24xVAX5Uqpy-2xS67cVSZuZECPWLhCVzAzA3bQ997hx4XC2yfwg --description "vN"
 >   ```
 >
->   Lệnh sẽ in ra một `deploymentId` (dạng `AKfycb...`, **không phải bí mật**). Ghi `deploymentId` vào dòng dưới đây để dùng cho các lần cập nhật sau, và mở link web (`https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec`) một lần bằng tài khoản chủ dự án để cấp quyền nếu Google hỏi.
->
->   - `DEPLOYMENT_ID`: _(chủ dự án điền sau lần deploy đầu)_
->
-> - **Các lần cập nhật sau (giữ nguyên đường link web)**:
->   ```powershell
->   npm run gas:push
->   clasp deploy --deploymentId <DEPLOYMENT_ID> --description "v2"
->   ```
 >   _(Luôn truyền `--deploymentId`; nếu chạy `clasp deploy` không có cờ này, Google sẽ tạo một đường link mới.)_
