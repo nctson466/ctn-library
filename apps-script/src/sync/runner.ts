@@ -25,7 +25,6 @@ import {
   classifyRetryOutcome,
   decideStart,
   formatVietnamTime,
-  isConfigOrPermissionError,
   shouldDeferMerge,
 } from './state';
 import type { QueueEntry, ScannedFile, SyncConfig, SyncLogEntry, SyncState } from './types';
@@ -477,7 +476,7 @@ export function runSyncImpl(confirmMassDelete: boolean, isContinuation: boolean)
     console.error('[CTN sync] Lỗi đồng bộ:', err);
 
     if (ss) {
-      if (err instanceof SyncConfigError || isConfigOrPermissionError(err)) {
+      if (err instanceof SyncConfigError) {
         if (startedFresh) {
           clearSyncState();
         }

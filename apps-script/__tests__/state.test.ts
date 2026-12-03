@@ -13,6 +13,8 @@ import {
   classifyRetryOutcome,
   decideStart,
   formatVietnamTime,
+  isConfigOrPermissionError,
+  isTransientDriveError,
   shouldDeferMerge,
   withRetry,
 } from '../src/sync/state';
@@ -85,7 +87,39 @@ describe('sync state & resilience logic', () => {
       expect(sleeps).toEqual([1000, 2000]);
     });
 
-    it('fails fast without retrying on SyncConfigError or 404/403 errors', () => {
+    it('retries 403 User rate limit exceeded and treats rate/quota/5xx as transient', () => {
+      const rateLimitErr = new Error(
+        'API call to drive.files.list failed with error: 403 User rate limit exceeded',
+      );
+      expect(isTransientDriveError(rateLimitErr)).toBe(true);
+      expect(isConfigOrPermissionError(rateLimitErr)).toBe(false);
+
+      expect(isTransientDriveError(new Error('403 rateLimitExceeded'))).toBe(true);
+      expect(isTransientDriveError(new Error('403 userRateLimitExceeded'))).toBe(true);
+      expect(isTransientDriveError(new Error('Quota exceeded'))).toBe(true);
+      expect(isTransientDriveError(new Error('500 backendError'))).toBe(true);
+      expect(isTransientDriveError(new Error('Internal error encountered'))).toBe(true);
+      expect(isTransientDriveError(new Error('429 Too Many Requests'))).toBe(true);
+
+      const sleeps: number[] = [];
+      let attempts = 0;
+      const result = withRetry(
+        () => {
+          attempts++;
+          if (attempts < 3) {
+            throw rateLimitErr;
+          }
+          return 'recovered';
+        },
+        [1000, 2000, 4000],
+        (ms) => sleeps.push(ms),
+      );
+      expect(result).toBe('recovered');
+      expect(attempts).toBe(3);
+      expect(sleeps).toEqual([1000, 2000]);
+    });
+
+    it('fails fast without retrying on SyncConfigError', () => {
       const sleeps: number[] = [];
       expect(() =>
         withRetry(
@@ -97,17 +131,23 @@ describe('sync state & resilience logic', () => {
         ),
       ).toThrow(SyncConfigError);
       expect(sleeps).toEqual([]);
+    });
 
+    it('retries unknown errors and non-config API errors up to all configured delays', () => {
+      const sleeps: number[] = [];
+      let attempts = 0;
       expect(() =>
         withRetry(
           () => {
-            throw new Error('API call failed with error: 404 File not found');
+            attempts++;
+            throw new Error('Unexpected transient failure');
           },
           [1000, 2000, 4000],
           (ms) => sleeps.push(ms),
         ),
-      ).toThrow(/404/);
-      expect(sleeps).toEqual([]);
+      ).toThrow('Unexpected transient failure');
+      expect(attempts).toBe(4);
+      expect(sleeps).toEqual([1000, 2000, 4000]);
     });
 
     it('classifies errorCount 1-2 as retry and >= 3 as abort', () => {

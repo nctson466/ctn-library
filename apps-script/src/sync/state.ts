@@ -56,20 +56,39 @@ export function classifyRetryOutcome(
   return nextErrorCount >= maxErrors ? 'abort' : 'retry';
 }
 
+const TRANSIENT_ERROR_RE =
+  /rate\s*limit|userratelimitexceeded|ratelimitexceeded|quota|backenderror|internal\s*error|\b(429|500|503)\b/i;
+
+const CONFIG_PERMISSION_ERROR_RE =
+  /\b(403|404)\b|file not found|not found|insufficient permission|access denied/i;
+
 /**
- * Detects configuration/permission errors from Drive API so they fail fast without retrying.
+ * Returns true for known transient Drive API errors (rate limit, quota, 429/500/503,
+ * backend/internal errors), even when the HTTP status code is 403.
+ */
+export function isTransientDriveError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return TRANSIENT_ERROR_RE.test(msg);
+}
+
+/**
+ * Detects configuration/permission errors when verifying ROOT_FOLDER_ID.
+ * Transient errors (such as 403 User rate limit exceeded) are explicitly excluded.
  */
 export function isConfigOrPermissionError(err: unknown): boolean {
   if (err instanceof SyncConfigError) {
     return true;
   }
+  if (isTransientDriveError(err)) {
+    return false;
+  }
   const msg = err instanceof Error ? err.message : String(err ?? '');
-  return /\b(403|404)\b|file not found|not found|insufficient permission|access denied/i.test(msg);
+  return CONFIG_PERMISSION_ERROR_RE.test(msg);
 }
 
 /**
  * Retries a synchronous operation with exponential backoff delays.
- * Immediately rethrows SyncConfigError or permission/not-found errors without retrying.
+ * Only SyncConfigError bypasses retries; all other API/unknown errors are retried.
  */
 export function withRetry<T>(
   operation: () => T,
@@ -81,7 +100,7 @@ export function withRetry<T>(
     try {
       return operation();
     } catch (err) {
-      if (isConfigOrPermissionError(err)) {
+      if (err instanceof SyncConfigError) {
         throw err;
       }
       lastError = err;
