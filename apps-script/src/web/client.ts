@@ -1,4 +1,5 @@
 import { FILE_KINDS, type FileKind } from '../../../src/shared/files';
+import { callOnceWithTimeout, callWithDeadline } from './async-guard';
 import type { CatalogPayload } from './catalog-data';
 import {
   KIND_LABELS,
@@ -38,6 +39,8 @@ declare const google:
 
 const PAGE_SIZE = 50;
 const DEBOUNCE_MS = 120;
+const LOCATION_TIMEOUT_MS = 1500;
+const CATALOG_TIMEOUT_MS = 25_000;
 
 // Static hardcoded SVG icons only (never populated with user data)
 const KIND_SVGS: Readonly<Record<FileKind, string>> = {
@@ -481,6 +484,7 @@ function initApp(): void {
         const rows = Array.isArray(payload?.rows) ? payload.rows : [];
         catalogIndex = buildClientIndex(rows);
         loadingBox?.classList.add('hidden');
+        errorBox?.classList.add('hidden');
         if (footerText && payload?.updatedAt) {
           footerText.textContent = `Cập nhật lúc ${payload.updatedAt}`;
         }
@@ -492,7 +496,14 @@ function initApp(): void {
     };
 
     if (typeof google !== 'undefined' && google?.script?.run) {
-      google.script.run.withSuccessHandler(onSuccess).withFailureHandler(showError).getCatalog();
+      callWithDeadline<string>(
+        (resolve, reject) => {
+          google.script!.run!.withSuccessHandler(resolve).withFailureHandler(reject).getCatalog();
+        },
+        CATALOG_TIMEOUT_MS,
+        onSuccess,
+        () => showError(),
+      );
     } else {
       showError();
     }
@@ -546,7 +557,14 @@ function initApp(): void {
   };
 
   if (typeof google !== 'undefined' && google?.script?.url?.getLocation) {
-    google.script.url.getLocation((loc) => startWithHash(loc?.hash ?? ''));
+    callOnceWithTimeout<string>(
+      (resolve) => {
+        google.script!.url!.getLocation((loc) => resolve(loc?.hash ?? ''));
+      },
+      LOCATION_TIMEOUT_MS,
+      '',
+      startWithHash,
+    );
   } else {
     startWithHash(window.location.hash || '');
   }

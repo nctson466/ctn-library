@@ -425,6 +425,12 @@ body {
   border-color: #fecaca;
 }
 
+.error-hint {
+  margin: 8px 0 0;
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
 .state-btn {
   margin-top: 12px;
   min-height: 44px;
