@@ -1,0 +1,7 @@
+node_modules/
+apps-script/dist/
+.clasp.json
+.clasprc.json
+.dev.vars
+*.log
+coverage/
