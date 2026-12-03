@@ -1,0 +1,172 @@
+import { describe, expect, it } from 'vitest';
+import {
+  SCAN_ROW_FILE,
+  SCAN_ROW_QUEUE,
+  deserializeQueueRows,
+  deserializeScanFiles,
+  isValidScanBoundary,
+  serializeScanBatch,
+} from '../src/sync/scan-sheet';
+import {
+  STALE_SYNC_MS,
+  SyncConfigError,
+  classifyRetryOutcome,
+  decideStart,
+  formatVietnamTime,
+  shouldDeferMerge,
+  withRetry,
+} from '../src/sync/state';
+import type { SyncState } from '../src/sync/types';
+
+function makeState(overrides: Partial<SyncState> = {}): SyncState {
+  return {
+    runId: 'run_1',
+    startedAtMs: 1_000_000,
+    startedAtStr: '2026-12-03 10:00',
+    updatedAtMs: 1_000_000,
+    phase: 'scan',
+    confirmMassDelete: false,
+    foldersScanned: 5,
+    fileRowCount: 100,
+    errorCount: 0,
+    elapsedMs: 10_000,
+    turns: 1,
+    ...overrides,
+  };
+}
+
+describe('sync state & resilience logic', () => {
+  describe('decideStart', () => {
+    it('starts fresh when no previous state exists', () => {
+      expect(decideStart(null, 2_000_000)).toBe('fresh');
+    });
+
+    it('resumes when in-progress state is within 6 hours', () => {
+      const state = makeState({ startedAtMs: 1_000_000 });
+      expect(decideStart(state, 1_000_000 + STALE_SYNC_MS - 1000)).toBe('resume');
+      expect(decideStart(state, 1_000_000 + STALE_SYNC_MS)).toBe('resume');
+    });
+
+    it('restarts stale run when older than 6 hours', () => {
+      const state = makeState({ startedAtMs: 1_000_000 });
+      expect(decideStart(state, 1_000_000 + STALE_SYNC_MS + 1)).toBe('restartStale');
+    });
+  });
+
+  describe('shouldDeferMerge', () => {
+    it('defers merge when less than 120s remain before the 6-minute limit', () => {
+      expect(shouldDeferMerge(250_000)).toBe(true);
+      expect(shouldDeferMerge(240_001)).toBe(true);
+    });
+
+    it('runs merge in the same turn when at least 120s remain', () => {
+      expect(shouldDeferMerge(240_000)).toBe(false);
+      expect(shouldDeferMerge(60_000)).toBe(false);
+    });
+  });
+
+  describe('withRetry & classifyRetryOutcome', () => {
+    it('retries transient errors with 1s, 2s, 4s backoff and succeeds on attempt 3', () => {
+      const sleeps: number[] = [];
+      let attempts = 0;
+      const value = withRetry(
+        () => {
+          attempts++;
+          if (attempts < 3) {
+            throw new Error('503 Service Unavailable');
+          }
+          return 'ok';
+        },
+        [1000, 2000, 4000],
+        (ms) => sleeps.push(ms),
+      );
+      expect(value).toBe('ok');
+      expect(attempts).toBe(3);
+      expect(sleeps).toEqual([1000, 2000]);
+    });
+
+    it('fails fast without retrying on SyncConfigError or 404/403 errors', () => {
+      const sleeps: number[] = [];
+      expect(() =>
+        withRetry(
+          () => {
+            throw new SyncConfigError('Missing ROOT_FOLDER_ID');
+          },
+          [1000, 2000, 4000],
+          (ms) => sleeps.push(ms),
+        ),
+      ).toThrow(SyncConfigError);
+      expect(sleeps).toEqual([]);
+
+      expect(() =>
+        withRetry(
+          () => {
+            throw new Error('API call failed with error: 404 File not found');
+          },
+          [1000, 2000, 4000],
+          (ms) => sleeps.push(ms),
+        ),
+      ).toThrow(/404/);
+      expect(sleeps).toEqual([]);
+    });
+
+    it('classifies errorCount 1-2 as retry and >= 3 as abort', () => {
+      expect(classifyRetryOutcome(1)).toBe('retry');
+      expect(classifyRetryOutcome(2)).toBe('retry');
+      expect(classifyRetryOutcome(3)).toBe('abort');
+    });
+  });
+
+  describe('_scan serialization and boundary check', () => {
+    it('serializes files + queue into fixed-width rectangular rows and round-trips cleanly', () => {
+      const batch = serializeScanBatch(
+        [
+          {
+            id: 'f1',
+            name: '=test.txt',
+            kind: 'doc',
+            folder: '00. Common',
+            autoTags: 'Common',
+            sizeBytes: 1234,
+            md5: '12345678901234567890123456789012',
+            modifiedTime: '2026-12-03 10:00',
+          },
+        ],
+        [{ folderId: 'dir2', folderPath: '01. Nhạc', pageToken: 'tok_2' }],
+      );
+
+      expect(batch).toHaveLength(2);
+      expect(batch[0]).toHaveLength(9);
+      expect(batch[1]).toHaveLength(9);
+      expect(batch[0]?.[0]).toBe(SCAN_ROW_FILE);
+      expect(batch[1]?.[0]).toBe(SCAN_ROW_QUEUE);
+
+      expect(deserializeScanFiles(batch)).toEqual([
+        {
+          id: 'f1',
+          name: '=test.txt',
+          kind: 'doc',
+          folder: '00. Common',
+          autoTags: 'Common',
+          sizeBytes: 1234,
+          md5: '12345678901234567890123456789012',
+          modifiedTime: '2026-12-03 10:00',
+        },
+      ]);
+      expect(deserializeQueueRows(batch)).toEqual([
+        { folderId: 'dir2', folderPath: '01. Nhạc', pageToken: 'tok_2' },
+      ]);
+    });
+
+    it('validates resume boundary row at fileRowCount + 1', () => {
+      expect(isValidScanBoundary(undefined)).toBe(true);
+      expect(isValidScanBoundary(['', '', ''])).toBe(true);
+      expect(isValidScanBoundary(['Q', 'dir2', '01. Nhạc', ''])).toBe(true);
+      expect(isValidScanBoundary(['F', 'f1', 'song.mp3'])).toBe(false);
+    });
+  });
+
+  it('formats UTC ISO timestamps in Asia/Ho_Chi_Minh (UTC+7)', () => {
+    expect(formatVietnamTime('2026-05-24T01:30:00.000Z')).toBe('2026-05-24 08:30');
+  });
+});

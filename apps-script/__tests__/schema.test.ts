@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   CATALOG_HEADERS,
+  CATALOG_TEXT_HEADERS,
   DEFAULT_CONFIG_ROWS,
+  DUPLICATES_HEADERS,
+  DUPLICATES_TEXT_HEADERS,
   MANUAL_TAG_HEADER,
   SHEET_NAMES,
   SHEET_SPECS,
+  computeTextFormatRanges,
+  computeUnprotectedTagRange,
   findMissingConfigRows,
   reconcileHeaders,
 } from '../src/sheet/schema';
@@ -91,6 +96,50 @@ describe('sheet schema', () => {
     it('returns empty array when all keys already exist', () => {
       const allKeys = DEFAULT_CONFIG_ROWS.map(([key]) => key);
       expect(findMissingConfigRows(allKeys, DEFAULT_CONFIG_ROWS)).toEqual([]);
+    });
+  });
+
+  describe('computeUnprotectedTagRange', () => {
+    it('computes row 2..totalRows for "Tag thêm" when rows grow beyond initial maxRows', () => {
+      const range = computeUnprotectedTagRange(CATALOG_HEADERS, 20_001);
+      expect(range).toEqual({
+        startRow: 2,
+        startCol: 6,
+        numRows: 20_000,
+        numCols: 1,
+      });
+    });
+
+    it('finds "Tag thêm" dynamically if columns were reordered and returns null if missing', () => {
+      expect(computeUnprotectedTagRange(['Drive ID', 'Tag thêm', 'Tên'], 10)).toEqual({
+        startRow: 2,
+        startCol: 2,
+        numRows: 9,
+        numCols: 1,
+      });
+      expect(computeUnprotectedTagRange(['Drive ID', 'Tên'], 10)).toBeNull();
+    });
+  });
+
+  describe('computeTextFormatRanges', () => {
+    it('groups contiguous text columns on Danh mục and skips numeric/date columns', () => {
+      const ranges = computeTextFormatRanges(CATALOG_HEADERS, CATALOG_TEXT_HEADERS, 500);
+      // Cols 1..6 (Drive ID..Tag thêm), col 8 (MD5), col 10 (Trạng thái), col 12 (Link)
+      expect(ranges).toEqual([
+        { startRow: 2, startCol: 1, numRows: 499, numCols: 6 },
+        { startRow: 2, startCol: 8, numRows: 499, numCols: 1 },
+        { startRow: 2, startCol: 10, numRows: 499, numCols: 1 },
+        { startRow: 2, startCol: 12, numRows: 499, numCols: 1 },
+      ]);
+    });
+
+    it('groups contiguous text columns on Trùng lặp', () => {
+      const ranges = computeTextFormatRanges(DUPLICATES_HEADERS, DUPLICATES_TEXT_HEADERS, 50);
+      // Col 1 (Nhóm MD5) and cols 5..8 (Drive ID..Link)
+      expect(ranges).toEqual([
+        { startRow: 2, startCol: 1, numRows: 49, numCols: 1 },
+        { startRow: 2, startCol: 5, numRows: 49, numCols: 4 },
+      ]);
     });
   });
 });
