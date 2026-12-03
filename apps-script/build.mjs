@@ -14,6 +14,8 @@ export const GLOBAL_FUNCTIONS = [
   { name: 'syncLibraryConfirmMassDelete', params: '' },
   { name: 'continueSync', params: '' },
   { name: 'installHourlyTrigger', params: '' },
+  { name: 'getCatalog', params: '' },
+  { name: 'refreshWebCatalog', params: '' },
 ];
 
 export async function buildAppsScript() {
@@ -36,7 +38,7 @@ export async function buildAppsScript() {
 
   writeFileSync(resolve(distDir, 'Code.js'), `${serverCode}\n${footer}\n`, 'utf8');
 
-  // 2. Bundle client code and inline into index.html
+  // 2. Bundle client code and inline CSS + JS into index.html
   const clientResult = await esbuild.build({
     entryPoints: [resolve(__dirname, 'src/web/client.ts')],
     bundle: true,
@@ -46,9 +48,10 @@ export async function buildAppsScript() {
   });
 
   const clientCode = clientResult.outputFiles[0]?.text ?? '';
+  const clientCss = readFileSync(resolve(__dirname, 'src/web/styles.css'), 'utf8');
   const htmlTemplate = readFileSync(resolve(__dirname, 'src/web/index.html'), 'utf8');
   const htmlOutput = htmlTemplate
-    .replace('/* CLIENT_CSS */', '')
+    .replace('/* CLIENT_CSS */', () => clientCss)
     .replace('/* CLIENT_JS */', () => clientCode);
 
   writeFileSync(resolve(distDir, 'index.html'), htmlOutput, 'utf8');

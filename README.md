@@ -87,12 +87,22 @@ npm run gas:push
 | `npm run gas:push`   | Build và đẩy code lên Apps Script (`clasp push -f`)                                |
 | `npm run gas:deploy` | Build, đẩy code và deploy lần đầu (`clasp deploy`)                                 |
 
-> **Lưu ý khi cập nhật Web App các lần sau:**
-> Lần deploy đầu tiên sẽ trả về một `deploymentId` — hãy ghi lại ID này. Các lần cập nhật web sau **luôn** chạy:
+> **Deploy Web App lần đầu & cập nhật giữ nguyên link web:**
 >
-> ```powershell
-> npm run gas:push
-> clasp deploy --deploymentId <DEPLOYMENT_ID> --description "v2"
-> ```
+> - **Lần đầu tiên**:
 >
-> để **giữ nguyên đường link web** cho mọi thành viên (chạy `clasp deploy` không có `--deploymentId` sẽ sinh ra link mới).
+>   ```powershell
+>   npm run gas:push
+>   clasp deploy --description "v1"
+>   ```
+>
+>   Lệnh sẽ in ra một `deploymentId` (dạng `AKfycb...`, **không phải bí mật**). Ghi `deploymentId` vào dòng dưới đây để dùng cho các lần cập nhật sau, và mở link web (`https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec`) một lần bằng tài khoản chủ dự án để cấp quyền nếu Google hỏi.
+>
+>   - `DEPLOYMENT_ID`: _(chủ dự án điền sau lần deploy đầu)_
+>
+> - **Các lần cập nhật sau (giữ nguyên đường link web)**:
+>   ```powershell
+>   npm run gas:push
+>   clasp deploy --deploymentId <DEPLOYMENT_ID> --description "v2"
+>   ```
+>   _(Luôn truyền `--deploymentId`; nếu chạy `clasp deploy` không có cờ này, Google sẽ tạo một đường link mới.)_
