@@ -73,3 +73,15 @@ ghi rõ trong hướng dẫn: dùng menu "Đồng bộ và chấp nhận xóa h�
 PM đã clone sạch nhánh `feat/s2-2-sync` và chạy `npm ci` + `npm run check`: **92/92 test đạt**, build đủ 7 hàm.
 Code bám sát plan và đủ 6 điểm bắt buộc. Còn 2 lỗi phải sửa trước khi merge, xem `docs/briefs/prompts/H-2.md`.
 Phần thử thật trên `CTN-Test` vẫn chờ chủ dự án.
+
+## Kết quả thử thật trên CTN-Test (PM thao tác giúp chủ dự án, 03/12/2026 15:23–15:25)
+| Kiểm tra | Kết quả |
+|---|---|
+| Đồng bộ lần đầu: 186 file, 10 thư mục, 9 giây, không có file rác | Đạt |
+| Tên `001` giữ nguyên | Đạt |
+| Tên `=test.txt` | **Lỗi**: hiện `#NAME?` → lỗi 3 trong H-2 |
+| Gõ "Tag thêm" rồi đồng bộ lại vẫn còn | Đạt |
+| Đổi tên thư mục "Thử H" → "Thử H đổi tên": Thư mục và Tag tự động đổi theo | Đạt |
+| Bỏ file `001` vào thùng rác → "Đã xóa", không mất dòng | Đạt, nhưng "Sửa lần cuối" bị hỏng → lỗi 4 |
+| Nhật ký ghi thời gian, số file | Đạt, nhưng cột "Sửa" luôn = 186 → lỗi 5 |
+| Cài lịch hằng giờ | Chưa thử (để sau khi sửa H-2, tránh tốn hạn mức) |
