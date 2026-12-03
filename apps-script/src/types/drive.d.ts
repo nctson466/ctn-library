@@ -9,11 +9,17 @@ declare namespace DriveV3 {
     size?: string;
     md5Checksum?: string;
     modifiedTime?: string;
+    trashed?: boolean;
   }
 
   interface FileList {
     nextPageToken?: string;
     files?: File[];
+  }
+
+  interface FilesGetParams {
+    fields?: string;
+    supportsAllDrives?: boolean;
   }
 
   interface FilesListParams {
@@ -26,6 +32,7 @@ declare namespace DriveV3 {
   }
 
   interface FilesCollection {
+    get(fileId: string, params?: FilesGetParams): File;
     list(params?: FilesListParams): FileList;
   }
 
