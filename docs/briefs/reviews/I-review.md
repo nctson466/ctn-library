@@ -55,3 +55,19 @@ cho nhau và bấm Quay lại trên điện thoại không mất bộ lọc. Web
   tên file; mở/tải file vẫn do quyền chia sẻ Drive quyết định). Ghi rõ điều này trong report để chủ dự án biết.
 - Lần deploy đầu, Google có thể hỏi cấp quyền: hướng dẫn chủ dự án mở link web một lần bằng tài khoản chủ để cấp quyền.
 - Ghi `deploymentId` vào README (không phải bí mật) để các lần sau dùng `--deploymentId`.
+
+---
+
+# Nghiệm thu Brief I (I-2, I-3) – 03/12/2026 16:12 – ĐẠT, merge vào main
+
+- `npm run check` trên bản clone sạch: 116/116 test đạt.
+- `npm run gas:deploy` tạo phiên bản 3, link web giữ nguyên.
+- PM thử trên Chrome (máy chủ dự án): danh mục hiện 186 file trong vài giây, chip loại có số đếm đúng, ảnh thu nhỏ
+  hiện được; tìm `rung chuong` → 9 kết quả trong `RUNG CHUÔNG CHÙA`, URL đổi thành `#q=rung+chuong`; lọc Video →
+  1 file mp4; Duyệt thư mục hiện 3 thư mục con kèm số file; bấm Mở file mp3 → trình xem Drive phát được.
+- Chủ dự án tự thử thêm: trên điện thoại, mở PDF / mp4, và một tài khoản chưa được chia sẻ.
+
+## Ghi lại cho lần sau (không chặn merge)
+- Ô tìm kiếm hiện 2 nút xóa (nút của trình duyệt và nút riêng): ẩn nút của trình duyệt
+  (`input[type=search]::-webkit-search-cancel-button { display: none }`) hoặc đổi sang `type="text"`.
+- Nhãn "Lần quét"/"Cập nhật lúc" là thời điểm dựng cache; có thể ghi rõ "Danh mục cập nhật lúc".
