@@ -1,5 +1,8 @@
 # Quy trình làm việc giữa Chủ dự án, PM (Claude) và Agent (Antigravity)
 
+> Từ Brief J (03/12/2026), **chủ dự án tự viết file review** thay PM: xem `docs/briefs/HUONG-DAN-TU-DUYET.md`.
+> Agent đọc review như cũ, không phân biệt ai viết.
+
 PM không chạy được `agy`, nên mọi trao đổi giữa PM và agent đi qua **file trong repo**.
 Chủ dự án chỉ cần gõ một câu cho agent và báo PM một chữ.
 
