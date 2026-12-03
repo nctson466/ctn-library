@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
   CATALOG_HEADERS,
+  CATALOG_TEXT_HEADERS,
   DEFAULT_CONFIG_ROWS,
+  DUPLICATES_HEADERS,
+  DUPLICATES_TEXT_HEADERS,
   MANUAL_TAG_HEADER,
   SHEET_NAMES,
   SHEET_SPECS,
+  computeTextFormatRanges,
+  computeUnprotectedTagRange,
   findMissingConfigRows,
+  fromSheetText,
   reconcileHeaders,
+  toSheetText,
 } from '../src/sheet/schema';
 
 describe('sheet schema', () => {
@@ -91,6 +98,67 @@ describe('sheet schema', () => {
     it('returns empty array when all keys already exist', () => {
       const allKeys = DEFAULT_CONFIG_ROWS.map(([key]) => key);
       expect(findMissingConfigRows(allKeys, DEFAULT_CONFIG_ROWS)).toEqual([]);
+    });
+  });
+
+  describe('computeUnprotectedTagRange', () => {
+    it('computes row 2..totalRows for "Tag thêm" when rows grow beyond initial maxRows', () => {
+      const range = computeUnprotectedTagRange(CATALOG_HEADERS, 20_001);
+      expect(range).toEqual({
+        startRow: 2,
+        startCol: 6,
+        numRows: 20_000,
+        numCols: 1,
+      });
+    });
+
+    it('finds "Tag thêm" dynamically if columns were reordered and returns null if missing', () => {
+      expect(computeUnprotectedTagRange(['Drive ID', 'Tag thêm', 'Tên'], 10)).toEqual({
+        startRow: 2,
+        startCol: 2,
+        numRows: 9,
+        numCols: 1,
+      });
+      expect(computeUnprotectedTagRange(['Drive ID', 'Tên'], 10)).toBeNull();
+    });
+  });
+
+  describe('computeTextFormatRanges', () => {
+    it('groups contiguous text columns on Danh mục (including Sửa lần cuối & Lần quét) and skips numeric Kích thước (MB)', () => {
+      const ranges = computeTextFormatRanges(CATALOG_HEADERS, CATALOG_TEXT_HEADERS, 500);
+      // Cols 1..6 (Drive ID..Tag thêm), cols 8..12 (MD5..Link); col 7 (Kích thước MB) stays numeric
+      expect(ranges).toEqual([
+        { startRow: 2, startCol: 1, numRows: 499, numCols: 6 },
+        { startRow: 2, startCol: 8, numRows: 499, numCols: 5 },
+      ]);
+    });
+
+    it('groups contiguous text columns on Trùng lặp', () => {
+      const ranges = computeTextFormatRanges(DUPLICATES_HEADERS, DUPLICATES_TEXT_HEADERS, 50);
+      // Col 1 (Nhóm MD5) and cols 5..8 (Drive ID..Link)
+      expect(ranges).toEqual([
+        { startRow: 2, startCol: 1, numRows: 49, numCols: 1 },
+        { startRow: 2, startCol: 5, numRows: 49, numCols: 4 },
+      ]);
+    });
+  });
+
+  describe('toSheetText & fromSheetText', () => {
+    it('escapes formula-prefixed strings (=, +, -, @) and leaves normal strings unchanged', () => {
+      expect(toSheetText('=test.txt')).toBe("'=test.txt");
+      expect(toSheetText('+84912345678')).toBe("'+84912345678");
+      expect(toSheetText('- bài 1')).toBe("'- bài 1");
+      expect(toSheetText('@abc')).toBe("'@abc");
+      expect(toSheetText('001')).toBe('001');
+      expect(toSheetText('1-2')).toBe('1-2');
+      expect(toSheetText('')).toBe('');
+    });
+
+    it('restores original text via fromSheetText without leading apostrophe', () => {
+      for (const raw of ['=test.txt', '+84912345678', '- bài 1', '@abc', '001']) {
+        expect(fromSheetText(toSheetText(raw))).toBe(raw);
+        expect(fromSheetText(raw)).toBe(raw);
+      }
     });
   });
 });

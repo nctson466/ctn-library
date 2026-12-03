@@ -5,6 +5,14 @@ export const SHEET_NAMES = {
   CONFIG: 'Cấu hình',
 } as const;
 
+export const HIDDEN_SCAN_SHEET = '_scan';
+export const SCAN_COL_COUNT = 9;
+
+export const ITEM_STATUS = {
+  ACTIVE: 'Đang có',
+  DELETED: 'Đã xóa',
+} as const;
+
 export const MANUAL_TAG_HEADER = 'Tag thêm';
 export const SPREADSHEET_ID_PROPERTY = 'SPREADSHEET_ID';
 export const CTN_PROTECTION_PREFIX = 'CTN-PROTECT:';
@@ -15,6 +23,7 @@ export interface SheetTabSpec {
   name: string;
   headers: readonly string[];
   unprotectedHeader?: string;
+  textHeaders?: readonly string[];
   defaultRows?: readonly ConfigRow[];
 }
 
@@ -33,6 +42,20 @@ export const CATALOG_HEADERS = [
   'Link',
 ] as const;
 
+export const CATALOG_TEXT_HEADERS = [
+  'Drive ID',
+  'Tên',
+  'Loại',
+  'Thư mục',
+  'Tag tự động',
+  MANUAL_TAG_HEADER,
+  'MD5',
+  'Sửa lần cuối',
+  'Trạng thái',
+  'Lần quét',
+  'Link',
+] as const;
+
 export const DUPLICATES_HEADERS = [
   'Nhóm MD5',
   'Kích thước (MB)',
@@ -44,6 +67,8 @@ export const DUPLICATES_HEADERS = [
   'Link',
 ] as const;
 
+export const DUPLICATES_TEXT_HEADERS = ['Nhóm MD5', 'Drive ID', 'Tên', 'Thư mục', 'Link'] as const;
+
 export const LOG_HEADERS = [
   'Bắt đầu',
   'Kết thúc',
@@ -52,6 +77,7 @@ export const LOG_HEADERS = [
   'Sửa',
   'Đánh dấu xóa',
   'Cảnh báo',
+  'Ghi chú',
 ] as const;
 
 export const CONFIG_HEADERS = ['Khóa', 'Giá trị', 'Ghi chú'] as const;
@@ -72,10 +98,12 @@ export const SHEET_SPECS: readonly SheetTabSpec[] = [
     name: SHEET_NAMES.CATALOG,
     headers: CATALOG_HEADERS,
     unprotectedHeader: MANUAL_TAG_HEADER,
+    textHeaders: CATALOG_TEXT_HEADERS,
   },
   {
     name: SHEET_NAMES.DUPLICATES,
     headers: DUPLICATES_HEADERS,
+    textHeaders: DUPLICATES_TEXT_HEADERS,
   },
   {
     name: SHEET_NAMES.LOG,
@@ -100,6 +128,13 @@ export interface HeaderReconcileResult {
   extraHeaders: string[];
   mismatchedPositions: HeaderMismatch[];
   hasDiff: boolean;
+}
+
+export interface SheetRangeSpec {
+  startRow: number;
+  startCol: number;
+  numRows: number;
+  numCols: number;
 }
 
 /**
@@ -154,4 +189,102 @@ export function findMissingConfigRows(
 ): ConfigRow[] {
   const existingSet = new Set(existingKeys.map((k) => String(k ?? '').trim()).filter(Boolean));
   return defaultRows.filter(([key]) => !existingSet.has(key));
+}
+
+const FORMULA_PREFIX_RE = /^[=+\-@]/;
+
+/**
+ * Escapes strings starting with '=', '+', '-', or '@' with a leading apostrophe so
+ * Google Sheets setValues() stores them as literal text instead of evaluating formulas.
+ */
+export function toSheetText(value: string): string {
+  if (!value) {
+    return '';
+  }
+  return FORMULA_PREFIX_RE.test(value) ? `'${value}` : value;
+}
+
+/**
+ * Reverses toSheetText() when reading back in-memory/mocked values (Google Sheets
+ * itself strips the display apostrophe when returning values from getValues()).
+ */
+export function fromSheetText(value: unknown): string {
+  if (value === null || value === undefined) {
+    return '';
+  }
+  const str = String(value);
+  return str.startsWith("'") && FORMULA_PREFIX_RE.test(str.slice(1)) ? str.slice(1) : str;
+}
+
+/**
+ * Computes the 1-based range for the unprotected "Tag thêm" column (from row 2 to totalRows).
+ * Returns null if the target header is not found in row 1.
+ */
+export function computeUnprotectedTagRange(
+  headers: readonly string[],
+  totalRows: number,
+  targetHeader: string = MANUAL_TAG_HEADER,
+): SheetRangeSpec | null {
+  const colIdx = headers.findIndex((h) => String(h ?? '').trim() === targetHeader);
+  if (colIdx < 0) {
+    return null;
+  }
+  const numRows = Math.max(1, totalRows - 1);
+  return {
+    startRow: 2,
+    startCol: colIdx + 1,
+    numRows,
+    numCols: 1,
+  };
+}
+
+/**
+ * Computes contiguous 1-based column ranges (rows 2..totalRows) that must be formatted as
+ * plain text ('@') so Google Sheets does not coerce filenames like "001", "1-2", "=abc",
+ * "+84...", "- bài 1", or numeric MD5 hashes into numbers, dates, or formulas.
+ */
+export function computeTextFormatRanges(
+  headers: readonly string[],
+  textHeaders: readonly string[],
+  totalRows: number,
+): SheetRangeSpec[] {
+  const textSet = new Set(textHeaders);
+  const cols: number[] = [];
+  for (let i = 0; i < headers.length; i++) {
+    if (textSet.has(String(headers[i] ?? '').trim())) {
+      cols.push(i + 1);
+    }
+  }
+  if (cols.length === 0) {
+    return [];
+  }
+
+  const numRows = Math.max(1, totalRows - 1);
+  const ranges: SheetRangeSpec[] = [];
+  let startCol = cols[0] ?? 1;
+  let prevCol = startCol;
+
+  for (let i = 1; i < cols.length; i++) {
+    const col = cols[i] ?? prevCol;
+    if (col === prevCol + 1) {
+      prevCol = col;
+    } else {
+      ranges.push({
+        startRow: 2,
+        startCol,
+        numRows,
+        numCols: prevCol - startCol + 1,
+      });
+      startCol = col;
+      prevCol = col;
+    }
+  }
+  ranges.push({
+    startRow: 2,
+    startCol,
+    numRows,
+    numCols: prevCol - startCol + 1,
+  });
+
+  return ranges;
 }

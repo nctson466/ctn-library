@@ -7,7 +7,7 @@ const repoRoot = resolve(__dirname, '../..');
 const distDir = resolve(repoRoot, 'apps-script/dist');
 
 describe('apps-script build', () => {
-  it('builds Code.js with global entrypoints, index.html, and appsscript.json', () => {
+  it('builds Code.js with all global entrypoints, index.html, and appsscript.json', () => {
     execFileSync(process.execPath, [resolve(repoRoot, 'apps-script/build.mjs')], {
       cwd: repoRoot,
       stdio: 'pipe',
@@ -22,9 +22,18 @@ describe('apps-script build', () => {
     expect(existsSync(manifestPath)).toBe(true);
 
     const code = readFileSync(codePath, 'utf8');
-    expect(code).toContain('function onOpen(');
-    expect(code).toContain('function setupSheet(');
-    expect(code).toContain('function doGet(');
+    const expectedGlobals = [
+      'onOpen',
+      'setupSheet',
+      'doGet',
+      'syncLibrary',
+      'syncLibraryConfirmMassDelete',
+      'continueSync',
+      'installHourlyTrigger',
+    ];
+    for (const fnName of expectedGlobals) {
+      expect(code).toContain(`function ${fnName}(`);
+    }
 
     const html = readFileSync(htmlPath, 'utf8');
     expect(html).toContain('Kho tài nguyên CTN');

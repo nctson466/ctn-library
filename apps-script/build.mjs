@@ -10,6 +10,10 @@ export const GLOBAL_FUNCTIONS = [
   { name: 'onOpen', params: 'e' },
   { name: 'setupSheet', params: '' },
   { name: 'doGet', params: 'e' },
+  { name: 'syncLibrary', params: '' },
+  { name: 'syncLibraryConfirmMassDelete', params: '' },
+  { name: 'continueSync', params: '' },
+  { name: 'installHourlyTrigger', params: '' },
 ];
 
 export async function buildAppsScript() {

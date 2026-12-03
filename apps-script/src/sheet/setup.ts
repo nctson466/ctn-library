@@ -2,12 +2,17 @@ import {
   CTN_PROTECTION_PREFIX,
   SHEET_SPECS,
   SPREADSHEET_ID_PROPERTY,
+  computeTextFormatRanges,
+  computeUnprotectedTagRange,
   findMissingConfigRows,
   reconcileHeaders,
   type SheetTabSpec,
 } from './schema';
 
-function ensureHeaders(sheet: GoogleAppsScript.Spreadsheet.Sheet, spec: SheetTabSpec): string[] {
+export function ensureSheetHeaders(
+  sheet: GoogleAppsScript.Spreadsheet.Sheet,
+  spec: SheetTabSpec,
+): string[] {
   const lastRow = sheet.getLastRow();
   const lastCol = sheet.getLastColumn();
 
@@ -78,10 +83,24 @@ function ensureDefaultRows(sheet: GoogleAppsScript.Spreadsheet.Sheet, spec: Shee
   sheet.getRange(startRow, 1, values.length, values[0]?.length ?? 3).setValues(values);
 }
 
-function applyProtection(
+export function applyTextFormatting(
+  sheet: GoogleAppsScript.Spreadsheet.Sheet,
+  headers: readonly string[],
+  textHeaders: readonly string[],
+  minTotalRows: number = 2,
+): void {
+  const totalRows = Math.max(sheet.getMaxRows(), minTotalRows);
+  const ranges = computeTextFormatRanges(headers, textHeaders, totalRows);
+  for (const r of ranges) {
+    sheet.getRange(r.startRow, r.startCol, r.numRows, r.numCols).setNumberFormat('@');
+  }
+}
+
+export function applySheetProtection(
   sheet: GoogleAppsScript.Spreadsheet.Sheet,
   spec: SheetTabSpec,
   headers: readonly string[],
+  minTotalRows: number = 2,
 ): void {
   const description = `${CTN_PROTECTION_PREFIX}${spec.name}`;
   const existingProtections = sheet.getProtections(SpreadsheetApp.ProtectionType.SHEET);
@@ -100,10 +119,17 @@ function applyProtection(
   }
 
   if (spec.unprotectedHeader) {
-    const colIdx = headers.indexOf(spec.unprotectedHeader);
-    if (colIdx >= 0) {
-      const maxRows = Math.max(2, sheet.getMaxRows());
-      protection.setUnprotectedRanges([sheet.getRange(2, colIdx + 1, maxRows - 1, 1)]);
+    const totalRows = Math.max(sheet.getMaxRows(), minTotalRows);
+    const rangeSpec = computeUnprotectedTagRange(headers, totalRows, spec.unprotectedHeader);
+    if (rangeSpec) {
+      protection.setUnprotectedRanges([
+        sheet.getRange(
+          rangeSpec.startRow,
+          rangeSpec.startCol,
+          rangeSpec.numRows,
+          rangeSpec.numCols,
+        ),
+      ]);
     } else {
       console.warn(
         `[CTN setupSheet] Không tìm thấy cột "${spec.unprotectedHeader}" trên tab "${spec.name}" để mở khóa chỉnh sửa.`,
@@ -125,8 +151,11 @@ export function setupSheetImpl(): void {
     if (!sheet) {
       sheet = ss.insertSheet(spec.name);
     }
-    const headers = ensureHeaders(sheet, spec);
+    const headers = ensureSheetHeaders(sheet, spec);
     ensureDefaultRows(sheet, spec);
-    applyProtection(sheet, spec, headers);
+    if (spec.textHeaders && spec.textHeaders.length > 0) {
+      applyTextFormatting(sheet, headers, spec.textHeaders);
+    }
+    applySheetProtection(sheet, spec, headers);
   }
 }
