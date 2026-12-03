@@ -56,6 +56,9 @@ const KIND_SVGS: Readonly<Record<FileKind, string>> = {
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>',
 };
 
+const FOLDER_SVG =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+
 function createIconFallback(kind: FileKind, doc: Document): HTMLElement {
   const span = doc.createElement('span');
   span.setAttribute('aria-hidden', 'true');
@@ -64,7 +67,8 @@ function createIconFallback(kind: FileKind, doc: Document): HTMLElement {
 }
 
 /**
- * Safely creates a result card DOM element using textContent / createElement / setAttribute only.
+ * Safely creates a two-tier Editorial result card DOM element using
+ * textContent / createElement / setAttribute only.
  * User-controlled strings (name, folder, tags) are NEVER passed to innerHTML.
  */
 export function renderResultCard(
@@ -76,9 +80,15 @@ export function renderResultCard(
   const card = doc.createElement('article');
   card.className = 'card';
 
+  const main = doc.createElement('div');
+  main.className = 'card-main';
+
+  const top = doc.createElement('div');
+  top.className = 'card-top';
+
   // Thumbnail with fallback to static SVG icon on error
   const thumb = doc.createElement('div');
-  thumb.className = 'card-thumb';
+  thumb.className = `card-thumb kind-${item.kind}`;
   const img = doc.createElement('img');
   img.setAttribute('src', urls.thumbnailUrl);
   img.setAttribute('alt', '');
@@ -88,26 +98,43 @@ export function renderResultCard(
     thumb.appendChild(createIconFallback(item.kind, doc));
   });
   thumb.appendChild(img);
-  card.appendChild(thumb);
+  top.appendChild(thumb);
 
   // Body
   const body = doc.createElement('div');
   body.className = 'card-body';
+
+  const kicker = doc.createElement('div');
+  kicker.className = 'card-kicker';
+
+  const kindPill = doc.createElement('span');
+  kindPill.className = `kind-pill kind-${item.kind}`;
+  kindPill.textContent = KIND_LABELS[item.kind];
+  kicker.appendChild(kindPill);
+
+  const sizeLabel = formatSizeVN(item.sizeMB);
+  if (sizeLabel) {
+    const sizeSpan = doc.createElement('span');
+    sizeSpan.className = 'size-text';
+    sizeSpan.textContent = sizeLabel;
+    kicker.appendChild(sizeSpan);
+  }
+  body.appendChild(kicker);
 
   const title = doc.createElement('h2');
   title.className = 'card-title';
   title.textContent = item.name;
   body.appendChild(title);
 
-  const metaParts: string[] = [KIND_LABELS[item.kind]];
-  const sizeLabel = formatSizeVN(item.sizeMB);
-  if (sizeLabel) metaParts.push(sizeLabel);
-  if (item.folder) metaParts.push(item.folder);
+  if (item.folder) {
+    const folderEl = doc.createElement('div');
+    folderEl.className = 'card-folder';
+    folderEl.textContent = item.folder;
+    body.appendChild(folderEl);
+  }
 
-  const meta = doc.createElement('div');
-  meta.className = 'card-meta';
-  meta.textContent = metaParts.join(' · ');
-  body.appendChild(meta);
+  top.appendChild(body);
+  main.appendChild(top);
 
   if (item.autoTags.length > 0 || item.manualTags.length > 0) {
     const tagsWrap = doc.createElement('div');
@@ -129,19 +156,29 @@ export function renderResultCard(
       btn.addEventListener('click', () => onTagClick(tag));
       tagsWrap.appendChild(btn);
     }
-    body.appendChild(tagsWrap);
+    main.appendChild(tagsWrap);
   }
 
-  const actions = doc.createElement('div');
-  actions.className = 'card-actions';
+  if (isLargeFile(item.sizeMB)) {
+    const note = doc.createElement('p');
+    note.className = 'large-file-note';
+    note.textContent = 'File lớn: Google sẽ hỏi xác nhận trước khi tải.';
+    main.appendChild(note);
+  }
+
+  card.appendChild(main);
+
+  // Split editorial footer action bar
+  const foot = doc.createElement('div');
+  foot.className = 'card-foot';
 
   const openLink = doc.createElement('a');
   openLink.className = 'btn-action btn-primary';
   openLink.setAttribute('href', urls.viewUrl);
   openLink.setAttribute('target', '_blank');
   openLink.setAttribute('rel', 'noopener');
-  openLink.textContent = 'Mở';
-  actions.appendChild(openLink);
+  openLink.textContent = 'Mở file';
+  foot.appendChild(openLink);
 
   const downloadLink = doc.createElement('a');
   downloadLink.className = 'btn-action btn-secondary';
@@ -149,18 +186,9 @@ export function renderResultCard(
   downloadLink.setAttribute('target', '_blank');
   downloadLink.setAttribute('rel', 'noopener');
   downloadLink.textContent = 'Tải về';
-  actions.appendChild(downloadLink);
+  foot.appendChild(downloadLink);
 
-  body.appendChild(actions);
-
-  if (isLargeFile(item.sizeMB)) {
-    const note = doc.createElement('p');
-    note.className = 'large-file-note';
-    note.textContent = 'File lớn: Google sẽ hỏi xác nhận trước khi tải.';
-    body.appendChild(note);
-  }
-
-  card.appendChild(body);
+  card.appendChild(foot);
   return card;
 }
 
@@ -224,32 +252,46 @@ function initApp(): void {
     return Boolean(filter.query.trim() || filter.kind || filter.tag || filter.folder);
   }
 
+  function createBentoTile(label: string, count: number, isActive: boolean, onClick: () => void) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = isActive ? 'bento-tile active' : 'bento-tile';
+    btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+
+    const labelEl = document.createElement('span');
+    labelEl.className = 'tile-label';
+    labelEl.textContent = label;
+    btn.appendChild(labelEl);
+
+    const countEl = document.createElement('span');
+    countEl.className = 'tile-count';
+    countEl.textContent = `${count} mục`;
+    btn.appendChild(countEl);
+
+    btn.addEventListener('click', onClick);
+    return btn;
+  }
+
   function renderKindChips(): void {
     if (!kindChips) return;
     kindChips.textContent = '';
 
-    const allBtn = document.createElement('button');
-    allBtn.type = 'button';
-    allBtn.className = filter.kind === '' ? 'chip active' : 'chip';
-    allBtn.textContent = `Tất cả (${catalogIndex.items.length})`;
-    allBtn.addEventListener('click', () => {
-      filter.kind = '';
-      applyFilters();
-    });
-    kindChips.appendChild(allBtn);
+    kindChips.appendChild(
+      createBentoTile('Tất cả', catalogIndex.items.length, filter.kind === '', () => {
+        filter.kind = '';
+        applyFilters();
+      }),
+    );
 
     for (const kind of FILE_KINDS) {
       const count = catalogIndex.kindCounts[kind];
-      if (count <= 0) continue; // Hide kind chip with 0 files
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = filter.kind === kind ? 'chip active' : 'chip';
-      btn.textContent = `${KIND_LABELS[kind]} (${count})`;
-      btn.addEventListener('click', () => {
-        filter.kind = filter.kind === kind ? '' : kind;
-        applyFilters();
-      });
-      kindChips.appendChild(btn);
+      if (count <= 0) continue; // Hide kind tile with 0 files
+      kindChips.appendChild(
+        createBentoTile(KIND_LABELS[kind], count, filter.kind === kind, () => {
+          filter.kind = filter.kind === kind ? '' : kind;
+          applyFilters();
+        }),
+      );
     }
   }
 
@@ -308,8 +350,10 @@ function initApp(): void {
 
   function renderFolders(): void {
     if (!folderPanel || !breadcrumbs || !folderList) return;
-    folderPanel.classList.toggle('hidden', !foldersOpen && !filter.folder);
-    if (!foldersOpen && !filter.folder) return;
+    const isVisible = foldersOpen || Boolean(filter.folder);
+    folderPanel.classList.toggle('hidden', !isVisible);
+    toggleFoldersBtn?.setAttribute('aria-expanded', isVisible ? 'true' : 'false');
+    if (!isVisible) return;
 
     breadcrumbs.textContent = '';
     const rootBtn = document.createElement('button');
@@ -369,8 +413,14 @@ function initApp(): void {
       btn.type = 'button';
       btn.className = 'folder-btn';
 
+      const iconSpan = document.createElement('span');
+      iconSpan.className = 'folder-icon';
+      iconSpan.setAttribute('aria-hidden', 'true');
+      iconSpan.innerHTML = FOLDER_SVG;
+      btn.appendChild(iconSpan);
+
       const nameSpan = document.createElement('span');
-      nameSpan.textContent = `📁 ${child.name}`;
+      nameSpan.textContent = child.name;
       btn.appendChild(nameSpan);
 
       const countSpan = document.createElement('span');
@@ -486,7 +536,7 @@ function initApp(): void {
         loadingBox?.classList.add('hidden');
         errorBox?.classList.add('hidden');
         if (footerText && payload?.updatedAt) {
-          footerText.textContent = `Cập nhật lúc ${payload.updatedAt}`;
+          footerText.textContent = `Danh mục cập nhật lúc ${payload.updatedAt}`;
         }
         renderTagOptions();
         applyFilters();
