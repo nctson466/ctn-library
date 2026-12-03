@@ -1,0 +1,37 @@
+/**
+ * Minimal type declarations for Advanced Drive Service v3 (read-only subset used by CTN).
+ */
+declare namespace DriveV3 {
+  interface File {
+    id?: string;
+    name?: string;
+    mimeType?: string;
+    size?: string;
+    md5Checksum?: string;
+    modifiedTime?: string;
+  }
+
+  interface FileList {
+    nextPageToken?: string;
+    files?: File[];
+  }
+
+  interface FilesListParams {
+    q?: string;
+    pageSize?: number;
+    pageToken?: string;
+    fields?: string;
+    supportsAllDrives?: boolean;
+    includeItemsFromAllDrives?: boolean;
+  }
+
+  interface FilesCollection {
+    list(params?: FilesListParams): FileList;
+  }
+
+  interface DriveService {
+    Files: FilesCollection;
+  }
+}
+
+declare const Drive: DriveV3.DriveService;
