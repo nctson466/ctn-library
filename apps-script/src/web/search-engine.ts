@@ -238,14 +238,17 @@ export function collectTopTags(items: readonly IndexedItem[], limit: number = 80
     .slice(0, limit);
 }
 
+// Avoid literal "//" in client bundle because Apps Script HtmlService strips "//..." even inside strings.
+const DRIVE_ORIGIN = ['https:', '', 'drive.google.com'].join('/');
+
 export function buildDriveUrls(id: string): DriveUrls {
   if (!isValidDriveId(id)) {
     throw new Error(`Invalid Drive ID: ${id}`);
   }
   return {
-    viewUrl: `https://drive.google.com/file/d/${id}/view`,
-    downloadUrl: `https://drive.google.com/uc?export=download&id=${id}`,
-    thumbnailUrl: `https://drive.google.com/thumbnail?id=${id}&sz=w320`,
+    viewUrl: `${DRIVE_ORIGIN}/file/d/${id}/view`,
+    downloadUrl: `${DRIVE_ORIGIN}/uc?export=download&id=${id}`,
+    thumbnailUrl: `${DRIVE_ORIGIN}/thumbnail?id=${id}&sz=w320`,
   };
 }
 
