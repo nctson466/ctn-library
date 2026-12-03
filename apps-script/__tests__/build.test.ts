@@ -1,0 +1,45 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { describe, expect, it } from 'vitest';
+
+const repoRoot = resolve(__dirname, '../..');
+const distDir = resolve(repoRoot, 'apps-script/dist');
+
+describe('apps-script build', () => {
+  it('builds Code.js with global entrypoints, index.html, and appsscript.json', () => {
+    execFileSync(process.execPath, [resolve(repoRoot, 'apps-script/build.mjs')], {
+      cwd: repoRoot,
+      stdio: 'pipe',
+    });
+
+    const codePath = resolve(distDir, 'Code.js');
+    const htmlPath = resolve(distDir, 'index.html');
+    const manifestPath = resolve(distDir, 'appsscript.json');
+
+    expect(existsSync(codePath)).toBe(true);
+    expect(existsSync(htmlPath)).toBe(true);
+    expect(existsSync(manifestPath)).toBe(true);
+
+    const code = readFileSync(codePath, 'utf8');
+    expect(code).toContain('function onOpen(');
+    expect(code).toContain('function setupSheet(');
+    expect(code).toContain('function doGet(');
+
+    const html = readFileSync(htmlPath, 'utf8');
+    expect(html).toContain('Kho tài nguyên CTN');
+    expect(html).not.toContain('/* CLIENT_JS */');
+    expect(html).toContain('statusEl');
+
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+      timeZone: string;
+      runtimeVersion: string;
+      webapp: { executeAs: string; access: string };
+      oauthScopes: string[];
+    };
+    expect(manifest.timeZone).toBe('Asia/Ho_Chi_Minh');
+    expect(manifest.runtimeVersion).toBe('V8');
+    expect(manifest.webapp).toEqual({ executeAs: 'USER_DEPLOYING', access: 'ANYONE' });
+    expect(manifest.oauthScopes).toHaveLength(6);
+  });
+});
