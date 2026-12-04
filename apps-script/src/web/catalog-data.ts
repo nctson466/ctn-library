@@ -3,6 +3,9 @@ import { ITEM_STATUS, fromSheetText } from '../sheet/schema';
 
 export const CATALOG_PAYLOAD_VERSION = 3;
 export const DEFAULT_CACHE_CHUNK_BYTES = 90_000;
+export const DIRECT_RPC_MAX_BYTES = 1_800_000;
+export const CACHE_CHUNKS_PER_RPC = 10;
+export const CATALOG_VERSION_CHANGED_CODE = 'CATALOG_VERSION_CHANGED';
 export const DRIVE_ID_RE = /^[A-Za-z0-9_-]+$/;
 
 /**
@@ -61,7 +64,28 @@ export interface CacheMeta {
   chunks: number;
   updatedAt: string;
   total: number;
+  totalBytes?: number;
 }
+
+export type CatalogBootstrapResponse =
+  | {
+      status: 'not_modified';
+      cacheVersion: string;
+      updatedAt: string;
+    }
+  | {
+      status: 'full';
+      cacheVersion: string;
+      updatedAt: string;
+      payload: string;
+    }
+  | {
+      status: 'chunked';
+      cacheVersion: string;
+      updatedAt: string;
+      chunkCount: number;
+      firstChunk: string;
+    };
 
 const VALID_KINDS = new Set<string>(FILE_KINDS);
 
@@ -135,6 +159,43 @@ export function extractActiveCatalogRows(
   }
 
   return tuples;
+}
+
+/**
+ * Computes a fast, deterministic 64-bit content version (`v3_<h1>_<h2>_<count>`) over active tuples
+ * (excluding wall-clock `updatedAt`), so hourly no-op checks keep client IndexedDB caches warm!
+ */
+export function computeCatalogContentHash(rows: readonly CatalogTuple[]): string {
+  let h1 = 0xdeadbeef ^ rows.length;
+  let h2 = 0x41c6ce57 ^ rows.length;
+
+  const feedString = (str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      const ch = str.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761);
+      h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ 0x1f, 2654435761);
+    h2 = Math.imul(h2 ^ 0x1f, 1597334677);
+  };
+
+  for (const row of rows) {
+    feedString(row[0]);
+    feedString(row[1]);
+    feedString(row[2]);
+    feedString(row[3]);
+    feedString(row[4]);
+    feedString(row[5]);
+    feedString(String(row[6]));
+    feedString(row[7] ?? '');
+  }
+
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+
+  const hex1 = (h1 >>> 0).toString(16).padStart(8, '0');
+  const hex2 = (h2 >>> 0).toString(16).padStart(8, '0');
+  return `v${CATALOG_PAYLOAD_VERSION}_${hex1}${hex2}_${rows.length}`;
 }
 
 /**
@@ -302,4 +363,142 @@ export function buildCacheMetaKey(version: string): string {
 
 export function buildCacheChunkKey(version: string, index: number): string {
   return `catalog:p${CATALOG_PAYLOAD_VERSION}:${version}:${index}`;
+}
+
+export function computeRpcChunkCount(
+  cacheChunkCount: number,
+  cacheChunksPerRpc: number = CACHE_CHUNKS_PER_RPC,
+): number {
+  if (cacheChunkCount <= 0) {
+    return 1;
+  }
+  return Math.max(1, Math.ceil(cacheChunkCount / Math.max(1, cacheChunksPerRpc)));
+}
+
+export function sliceCacheChunksForRpc(
+  cacheChunks: readonly string[],
+  rpcIndex: number,
+  cacheChunksPerRpc: number = CACHE_CHUNKS_PER_RPC,
+): string {
+  const step = Math.max(1, cacheChunksPerRpc);
+  const start = rpcIndex * step;
+  if (start < 0 || start >= cacheChunks.length) {
+    return '';
+  }
+  return cacheChunks.slice(start, start + step).join('');
+}
+
+/**
+ * Pure builder for the `getCatalogBootstrap` RPC response:
+ * - Returns `not_modified` (~80 bytes) when `knownCacheVersion` matches `cacheVersion`.
+ * - Returns `full` in a single round-trip when total UTF-8 byte length <= `maxDirectBytes` (~1.8 MB).
+ * - Returns `chunked` (with `firstChunk` inline) when total size exceeds `maxDirectBytes`,
+ *   preventing large 50,000+ file libraries from hitting Apps Script's 6 MB RPC ceiling.
+ */
+export function createBootstrapResponseFromCacheChunks(params: {
+  cacheVersion: string;
+  updatedAt: string;
+  cacheChunks: readonly string[];
+  totalBytes?: number;
+  knownCacheVersion?: string;
+  maxDirectBytes?: number;
+  cacheChunksPerRpc?: number;
+}): CatalogBootstrapResponse {
+  const {
+    cacheVersion,
+    updatedAt,
+    cacheChunks,
+    knownCacheVersion,
+    maxDirectBytes = DIRECT_RPC_MAX_BYTES,
+    cacheChunksPerRpc = CACHE_CHUNKS_PER_RPC,
+  } = params;
+
+  if (knownCacheVersion && cacheVersion && knownCacheVersion === cacheVersion) {
+    return {
+      status: 'not_modified',
+      cacheVersion,
+      updatedAt,
+    };
+  }
+
+  const computedBytes =
+    params.totalBytes ?? cacheChunks.reduce((sum, part) => sum + utf8ByteLength(part), 0);
+
+  if (computedBytes <= maxDirectBytes || cacheChunks.length <= 1) {
+    return {
+      status: 'full',
+      cacheVersion,
+      updatedAt,
+      payload: joinUtf8Chunks(cacheChunks),
+    };
+  }
+
+  const chunkCount = computeRpcChunkCount(cacheChunks.length, cacheChunksPerRpc);
+  if (chunkCount <= 1) {
+    return {
+      status: 'full',
+      cacheVersion,
+      updatedAt,
+      payload: joinUtf8Chunks(cacheChunks),
+    };
+  }
+
+  return {
+    status: 'chunked',
+    cacheVersion,
+    updatedAt,
+    chunkCount,
+    firstChunk: sliceCacheChunksForRpc(cacheChunks, 0, cacheChunksPerRpc),
+  };
+}
+
+/**
+ * Decodes a server bootstrap JSON string (or falls back gracefully if given a legacy raw v1-v3 catalog JSON).
+ */
+export function parseBootstrapResponse(rawResponse: string): CatalogBootstrapResponse {
+  const parsed = JSON.parse(rawResponse) as Partial<CatalogBootstrapResponse> & {
+    v?: number;
+    rows?: unknown[];
+    updatedAt?: string;
+  };
+
+  if (parsed && parsed.status === 'not_modified') {
+    return {
+      status: 'not_modified',
+      cacheVersion: typeof parsed.cacheVersion === 'string' ? parsed.cacheVersion : '',
+      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
+    };
+  }
+
+  if (parsed && parsed.status === 'full' && typeof parsed.payload === 'string') {
+    return {
+      status: 'full',
+      cacheVersion: typeof parsed.cacheVersion === 'string' ? parsed.cacheVersion : '',
+      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
+      payload: parsed.payload,
+    };
+  }
+
+  if (
+    parsed &&
+    parsed.status === 'chunked' &&
+    typeof parsed.chunkCount === 'number' &&
+    typeof parsed.firstChunk === 'string'
+  ) {
+    return {
+      status: 'chunked',
+      cacheVersion: typeof parsed.cacheVersion === 'string' ? parsed.cacheVersion : '',
+      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
+      chunkCount: parsed.chunkCount,
+      firstChunk: parsed.firstChunk,
+    };
+  }
+
+  /* Legacy getCatalog() raw CatalogPayload string fallback */
+  return {
+    status: 'full',
+    cacheVersion: '',
+    updatedAt: typeof parsed?.updatedAt === 'string' ? parsed.updatedAt : '',
+    payload: rawResponse,
+  };
 }
