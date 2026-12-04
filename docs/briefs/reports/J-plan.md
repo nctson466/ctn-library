@@ -68,6 +68,7 @@ Các module chuẩn của Node 22 (`node:fs`, `node:path`, `node:crypto`, `node:
      - Nếu ZIP lỗi cấu trúc / không mở được → xếp vào **"Cần xem tay (ZIP hỏng)"**.
      - Nếu bất kỳ entry nào bật cờ mã hóa mật khẩu (`(generalPurposeBitFlag & 0x1) !== 0`) → xếp vào **"Cần xem tay (ZIP có mật khẩu)"**.
      - Nếu bên trong có entry mang đuôi `.zip` → xếp vào **"Cần xem tay (ZIP lồng trong ZIP)"**, không giải nén.
+   - Đồng thời, các file nén định dạng **`.rar` và `.7z`** trong kho cũng được tự động phát hiện và đưa vào mục **"Cần xem tay (File nén RAR/7z – nên giải nén tay)"** để không bị bỏ sót tư liệu khi đẩy lên Drive.
    - Khi giải nén thật (`--apply`): giải nén vào `<đích>.ctn-partial`. Với mỗi file con, vừa đọc luồng giải nén vừa tính `zlib.crc32(chunk, crc)` và đếm tổng số byte; nếu lệch `entry.crc32` hoặc lệch `entry.uncompressedSize` → hủy ngay giải nén ZIP đó, xóa thư mục tạm `<đích>.ctn-partial` do chính lượt đó tạo ra, giữ nguyên file `.zip` gốc tại chỗ và đưa vào **"Cần xem tay (lỗi CRC/dữ liệu hỏng)"**.
    - Chỉ khi tất cả các mục hợp lệ đã ghi xong và khớp CRC32 100%, mới đổi tên `<đích>.ctn-partial` → `<đích>`, rồi di chuyển file `.zip` gốc sang khu cách ly.
 3. **Chặn "Zip Slip"**: Chuẩn hóa dấu gạch chéo `/` và `\`; nếu đường dẫn mục con rỗng, bắt đầu bằng `/` hoặc `\`, chứa ổ đĩa (`C:`), hoặc có bất kỳ đoạn nào là `..`, hoặc `path.resolve(partialDir, relEntryPath)` thoát ra ngoài `partialDir` → **bỏ qua mục đó** và ghi cảnh báo vào báo cáo.
