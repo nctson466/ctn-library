@@ -9,15 +9,40 @@
     </style>
   </head>
   <body>
-    <header class="app-header">
+    <header id="appHeader" class="app-header">
       <div class="header-inner">
         <div class="masthead">
-          <div>
+          <div class="brand-block">
             <h1 class="app-title">Kho tài nguyên CTN</h1>
             <span class="title-rule" aria-hidden="true"></span>
           </div>
-          <span id="resultCount" class="result-count" aria-live="polite">Đang tải…</span>
+          <div class="masthead-right">
+            <button
+              id="savedDrawerBtn"
+              class="btn-saved-drawer"
+              type="button"
+              aria-label="Giỏ chuẩn bị lễ, đã lưu 0 mục"
+              aria-haspopup="dialog"
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+              </svg>
+              <span>Đã lưu</span>
+              <span id="savedCountBadge" class="saved-badge hidden" aria-hidden="true">0</span>
+            </button>
+          </div>
         </div>
+
         <div class="search-wrap">
           <label class="sr-only" for="searchInput">Tìm kiếm tài nguyên</label>
           <svg
@@ -26,6 +51,8 @@
             fill="none"
             stroke="currentColor"
             stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
             aria-hidden="true"
           >
             <circle cx="11" cy="11" r="7" />
@@ -37,7 +64,7 @@
             type="text"
             inputmode="search"
             enterkeyhint="search"
-            placeholder="Tìm không dấu, ví dụ: rung chuong, kinh hoa..."
+            placeholder="Tìm không dấu: rung chuong, kinh hoa, vu lan..."
             autocomplete="off"
           />
           <button id="clearSearchBtn" class="search-clear" type="button" aria-label="Xóa từ khóa">
@@ -48,6 +75,8 @@
               fill="none"
               stroke="currentColor"
               stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
               aria-hidden="true"
             >
               <line x1="18" y1="6" x2="6" y2="18" />
@@ -59,38 +88,135 @@
     </header>
 
     <main class="container">
-      <section class="filters-bar" aria-label="Bộ lọc tài nguyên">
-        <div id="kindChips" class="bento-kinds" role="group" aria-label="Lọc theo loại file"></div>
-        <div class="secondary-filters">
-          <label class="sr-only" for="tagSelect">Lọc theo tag</label>
-          <select id="tagSelect" class="tag-select">
-            <option value="">Tất cả tag</option>
-          </select>
-          <button
-            id="toggleFoldersBtn"
-            class="btn-link"
-            type="button"
-            aria-expanded="false"
-            aria-controls="folderPanel"
-          >
+      <section id="discoveryStrip" class="discovery-strip hidden" aria-label="Gợi ý tra cứu nhanh">
+        <div id="quickSuggestRow" class="quick-suggest-row hidden">
+          <span class="discovery-label">Gợi ý:</span>
+          <div id="quickChips" class="quick-chips"></div>
+        </div>
+        <div id="recentRow" class="recent-row hidden">
+          <span class="discovery-label recent-label">
             <svg
-              width="16"
-              height="16"
+              width="14"
+              height="14"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
               stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
               aria-hidden="true"
             >
-              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+              <circle cx="12" cy="12" r="9" />
+              <polyline points="12 7 12 12 15 14" />
             </svg>
-            <span>Thư mục</span>
-          </button>
-          <button id="resetAllBtn" class="btn-link btn-reset hidden" type="button">
-            Xóa bộ lọc
-          </button>
+            <span>Vừa mở:</span>
+          </span>
+          <div id="recentList" class="recent-list"></div>
         </div>
-        <div id="activeBadges" class="active-badges"></div>
+      </section>
+
+      <section class="filters-bar" aria-label="Bộ lọc tài nguyên">
+        <div id="kindChips" class="bento-kinds" role="group" aria-label="Lọc theo loại file"></div>
+
+        <div class="secondary-filters">
+          <div class="filter-actions-left">
+            <button
+              id="openTagModalBtn"
+              class="btn-link"
+              type="button"
+              aria-haspopup="dialog"
+              aria-controls="tagModal"
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path
+                  d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"
+                />
+                <circle cx="7" cy="7" r="1" />
+              </svg>
+              <span>Tag:</span>
+              <span id="activeTagLabel" class="tag-btn-value">Tất cả</span>
+            </button>
+
+            <button
+              id="toggleFoldersBtn"
+              class="btn-link"
+              type="button"
+              aria-expanded="false"
+              aria-controls="folderPanel"
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path
+                  d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"
+                />
+              </svg>
+              <span>Thư mục</span>
+            </button>
+
+            <button
+              id="shareFilterBtn"
+              class="btn-link"
+              type="button"
+              title="Sao chép liên kết bộ lọc hiện tại"
+            >
+              <svg
+                width="15"
+                height="15"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+              </svg>
+              <span>Chép link</span>
+            </button>
+
+            <button id="resetAllBtn" class="btn-link btn-reset hidden" type="button">
+              Xóa bộ lọc
+            </button>
+          </div>
+
+          <div class="filter-actions-right">
+            <label class="sr-only" for="sortSelect">Sắp xếp kết quả</label>
+            <select id="sortSelect" class="sort-select">
+              <option value="default">Sắp xếp: Mặc định</option>
+              <option value="newest">Mới cập nhật</option>
+              <option value="name">Tên A → Z</option>
+              <option value="size">Dung lượng giảm dần</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="status-bar">
+          <div id="activeBadges" class="active-badges"></div>
+          <span id="resultCount" class="result-count" role="status" aria-atomic="true"
+            >Đang tải…</span
+          >
+        </div>
       </section>
 
       <section id="folderPanel" class="folder-panel hidden" aria-label="Duyệt theo thư mục">
@@ -98,22 +224,13 @@
         <div id="folderList" class="folder-list"></div>
       </section>
 
-      <details class="help-box">
-        <summary>Chưa mở được file? Hướng dẫn xin quyền truy cập</summary>
-        <p>
-          Bạn chưa có quyền xem kho nếu khi bấm <strong>Mở file</strong> hoặc
-          <strong>Tải về</strong>, Google Drive báo <em>"Bạn cần quyền truy cập"</em>. Hãy liên hệ
-          Ban quản trị đạo tràng CTN (gửi email Google bạn đang đăng nhập) để được chia sẻ quyền xem
-          thư mục <strong>CTN-Library</strong>.
-        </p>
-      </details>
-
       <div id="loadingBox" class="loading-stack" aria-live="polite">
         <div class="state-box">Đang tải danh mục…</div>
-        <div class="skeleton-grid">
-          <div class="skeleton-card"></div>
-          <div class="skeleton-card"></div>
-          <div class="skeleton-card"></div>
+        <div class="skeleton-list">
+          <div class="skeleton-row"></div>
+          <div class="skeleton-row"></div>
+          <div class="skeleton-row"></div>
+          <div class="skeleton-row"></div>
         </div>
       </div>
 
@@ -131,7 +248,11 @@
         <button id="emptyResetBtn" class="state-btn" type="button">Xóa bộ lọc</button>
       </div>
 
-      <section id="resultsList" class="results-list hidden" aria-live="polite"></section>
+      <section
+        id="resultsList"
+        class="results-list hidden"
+        aria-label="Danh sách kết quả"
+      ></section>
 
       <div id="loadMoreWrap" class="load-more-wrap hidden">
         <button id="loadMoreBtn" class="state-btn" type="button">Xem thêm</button>
@@ -139,6 +260,175 @@
 
       <footer id="footerText" class="app-footer"></footer>
     </main>
+
+    <button id="backToTopBtn" class="back-to-top hidden" type="button" aria-label="Lên đầu trang">
+      <svg
+        width="20"
+        height="20"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2.2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <polyline points="18 15 12 9 6 15" />
+      </svg>
+    </button>
+
+    <div
+      id="tagModal"
+      class="modal-backdrop hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="tagModalTitle"
+    >
+      <div class="modal-sheet">
+        <div class="modal-head">
+          <h2 id="tagModalTitle" class="modal-title">Lọc theo Tag</h2>
+          <button
+            id="closeTagModalBtn"
+            class="modal-close"
+            type="button"
+            aria-label="Đóng hộp chọn tag"
+          >
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+        <label class="sr-only" for="tagSearchInput">Tìm nhanh tên tag</label>
+        <input
+          id="tagSearchInput"
+          class="modal-search-input"
+          type="text"
+          placeholder="Gõ tìm nhanh tag không dấu: vu lan, nghi le..."
+          autocomplete="off"
+        />
+        <div class="tag-legend">
+          <span class="legend-item">
+            <span class="legend-dot auto" aria-hidden="true"></span>
+            <span>Tag tự động</span>
+          </span>
+          <span class="legend-item">
+            <span class="legend-dot manual" aria-hidden="true"></span>
+            <span>Tag thêm</span>
+          </span>
+        </div>
+        <div id="tagModalList" class="tag-modal-list"></div>
+      </div>
+    </div>
+
+    <div
+      id="savedModal"
+      class="modal-backdrop hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="savedModalTitle"
+    >
+      <div class="modal-sheet modal-sheet-wide">
+        <div class="modal-head">
+          <div>
+            <h2 id="savedModalTitle" class="modal-title">Giỏ chuẩn bị lễ (Đã lưu)</h2>
+            <p class="modal-subtitle">
+              Lưu tạm trên thiết bị này để mở nhanh hoặc chép danh sách gửi nhóm Zalo.
+            </p>
+          </div>
+          <button
+            id="closeSavedModalBtn"
+            class="modal-close"
+            type="button"
+            aria-label="Đóng giỏ chuẩn bị lễ"
+          >
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+        <div id="savedList" class="saved-list"></div>
+        <div class="modal-foot">
+          <button id="clearSavedBtn" class="btn-link btn-clear-saved" type="button">
+            Xóa trống giỏ
+          </button>
+          <button id="copySavedBtn" class="state-btn btn-copy-saved" type="button">
+            Chép danh sách gửi Zalo
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div
+      id="lightboxModal"
+      class="lightbox-backdrop hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="lightboxTitle"
+    >
+      <div class="lightbox-inner">
+        <div class="lightbox-head">
+          <div class="lightbox-meta">
+            <div id="lightboxTitle" class="lightbox-title"></div>
+            <div id="lightboxFolder" class="lightbox-folder"></div>
+          </div>
+          <button
+            id="closeLightboxBtn"
+            class="lightbox-btn lightbox-close"
+            type="button"
+            aria-label="Đóng xem ảnh"
+          >
+            Đóng
+          </button>
+        </div>
+        <div class="lightbox-stage">
+          <img id="lightboxImg" class="lightbox-img" alt="" />
+        </div>
+        <div class="lightbox-foot">
+          <button id="prevImgBtn" class="lightbox-btn" type="button" aria-label="Ảnh trước">
+            ← Trước
+          </button>
+          <a
+            id="lightboxDriveLink"
+            class="lightbox-btn lightbox-primary"
+            href="#"
+            target="_blank"
+            rel="noopener"
+          >
+            Mở trên Drive
+          </a>
+          <a id="lightboxDownloadLink" class="lightbox-btn" href="#" target="_blank" rel="noopener">
+            Tải về
+          </a>
+          <button id="nextImgBtn" class="lightbox-btn" type="button" aria-label="Ảnh tiếp theo">
+            Tiếp →
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="toastBox" class="toast-box hidden" role="status" aria-live="polite"></div>
 
     <script>
       /* CLIENT_JS */
