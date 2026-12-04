@@ -1,18 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import { FILE_KINDS } from '../../src/shared/files';
 import type { CatalogTuple } from '../src/web/catalog-data';
-import { renderResultCard } from '../src/web/client';
+import { renderResultRow } from '../src/web/client';
 import {
   KIND_LABELS,
   buildClientIndex,
   buildDriveUrls,
   collectTopTags,
+  computeContextualKindCounts,
+  computeHighlightSegments,
   decodeFilterHash,
   encodeFilterHash,
   filterCatalog,
+  filterTagList,
+  formatSavedItemsForShare,
   formatSizeVN,
   isLargeFile,
   listChildFolders,
+  shouldLoadThumbnail,
   type CatalogFilter,
 } from '../src/web/search-engine';
 
@@ -24,8 +29,9 @@ describe('search-engine', () => {
       'audio',
       '02. Nhạc SP - CTN/RUNG CHUÔNG CHÙA',
       'Nhạc SP - CTN, RUNG CHUÔNG CHÙA',
-      'Phật Đản',
+      'Phật Đản; Nghi lễ',
       5.42,
+      '2026-12-02 09:00',
     ],
     [
       'id2',
@@ -35,6 +41,7 @@ describe('search-engine', () => {
       'Common, Video',
       'Hoạt náo',
       145.2,
+      '2026-12-04 08:30',
     ],
     [
       'id3',
@@ -44,8 +51,18 @@ describe('search-engine', () => {
       'Nhạc SP - CTN, RUNG CHUÔNG CHÙA',
       '',
       3.1,
+      '2026-12-01 12:00',
     ],
-    ['id4', 'Kinh Hòa Bình.pdf', 'pdf', '00. Common/Kinh', 'Common, Kinh', 'Tụng niệm', 1.25],
+    [
+      'id4',
+      'Kinh Hòa Bình.pdf',
+      'pdf',
+      '00. Common/Kinh',
+      'Common, Kinh',
+      'Tụng niệm',
+      1.25,
+      '2026-12-03 18:00',
+    ],
     ['invalid/id', 'Should be dropped.mp3', 'audio', '00. Common', 'Common', '', 1],
   ];
 
@@ -59,22 +76,46 @@ describe('search-engine', () => {
 
   it('searches unaccented & partial prefixes, ranking name matches before folder/tag matches', () => {
     const index = buildClientIndex(sampleRows);
-    expect(index.items).toHaveLength(4); // invalid/id dropped
+    expect(index.items).toHaveLength(4);
 
     const results = filterCatalog(index, { ...emptyFilter, query: 'rung chuong' });
     expect(results.map((r) => r.id)).toEqual(['id2', 'id1', 'id3']);
-    // id1 & id2 match in name (pre-sorted by folder: 00. Common before 02. Nhạc); id3 matches only via folder/tag so comes last!
     expect(results[2]?.id).toBe('id3');
 
     const partial = filterCatalog(index, { ...emptyFilter, query: 'ru chu' });
     expect(partial.map((r) => r.id)).toEqual(['id2', 'id1', 'id3']);
   });
 
-  it('filters by kind, autoTag/manualTag, and folder hierarchy', () => {
+  it('supports sorting by newest (modifiedTime), Vietnamese name, and file size', () => {
+    const index = buildClientIndex(sampleRows);
+
+    expect(filterCatalog(index, { ...emptyFilter, sort: 'newest' }).map((r) => r.id)).toEqual([
+      'id2',
+      'id4',
+      'id1',
+      'id3',
+    ]);
+
+    expect(filterCatalog(index, { ...emptyFilter, sort: 'size' }).map((r) => r.id)).toEqual([
+      'id2',
+      'id1',
+      'id3',
+      'id4',
+    ]);
+
+    expect(filterCatalog(index, { ...emptyFilter, sort: 'name' }).map((r) => r.id)).toEqual([
+      'id1',
+      'id2',
+      'id4',
+      'id3',
+    ]);
+  });
+
+  it('computes contextual Bento counts dynamically and filters tags (including semicolon-separated)', () => {
     const index = buildClientIndex(sampleRows);
 
     expect(filterCatalog(index, { ...emptyFilter, kind: 'pdf' }).map((r) => r.id)).toEqual(['id4']);
-    expect(filterCatalog(index, { ...emptyFilter, tag: 'phat dan' }).map((r) => r.id)).toEqual([
+    expect(filterCatalog(index, { ...emptyFilter, tag: 'nghi le' }).map((r) => r.id)).toEqual([
       'id1',
     ]);
     expect(filterCatalog(index, { ...emptyFilter, tag: 'tụng niệm' }).map((r) => r.id)).toEqual([
@@ -83,6 +124,16 @@ describe('search-engine', () => {
     expect(filterCatalog(index, { ...emptyFilter, folder: '00. Common' }).map((r) => r.id)).toEqual(
       ['id4', 'id2'],
     );
+
+    const counts = computeContextualKindCounts(index, {
+      query: 'rung chuong',
+      tag: '',
+      folder: '',
+    });
+    expect(counts.total).toBe(3);
+    expect(counts.byKind.audio).toBe(2);
+    expect(counts.byKind.video).toBe(1);
+    expect(counts.byKind.pdf).toBe(0);
 
     const topFolders = listChildFolders(index.items, '');
     expect(topFolders).toEqual([
@@ -95,9 +146,32 @@ describe('search-engine', () => {
 
     const topTags = collectTopTags(index.items, 10);
     expect(topTags[0]?.count).toBe(2);
+    expect(filterTagList(topTags, 'tung').map((t) => t.label)).toEqual(['Tụng niệm']);
   });
 
-  it('encodes and decodes URL hash filter state cleanly', () => {
+  it('computes NFC & NFD Vietnamese highlight segments safely without splitting combining diacritics', () => {
+    const nfc = computeHighlightSegments('00. Chuông Trống Bát Nhã.mp3', ['bat', 'nha']);
+    expect(nfc).toEqual([
+      { text: '00. Chuông Trống ', highlight: false },
+      { text: 'Bát', highlight: true },
+      { text: ' ', highlight: false },
+      { text: 'Nhã', highlight: true },
+      { text: '.mp3', highlight: false },
+    ]);
+
+    const nfdTitle = 'ĐÊM TRI ÂN – Baát Nhaã'.normalize('NFD');
+    const nfdSegs = computeHighlightSegments('ĐÊM TRI ÂN - Bát Nhã'.normalize('NFD'), [
+      'dem',
+      'bat',
+    ]);
+    expect(nfdTitle.length).toBeGreaterThan(0);
+    expect(nfdSegs.filter((s) => s.highlight).map((s) => s.text.normalize('NFC'))).toEqual([
+      'ĐÊM',
+      'Bát',
+    ]);
+  });
+
+  it('encodes and decodes URL hash filter state including optional sort mode', () => {
     const filter: CatalogFilter = {
       query: 'rung chuong',
       kind: 'audio',
@@ -107,24 +181,38 @@ describe('search-engine', () => {
     const encoded = encodeFilterHash(filter);
     expect(encoded).toContain('q=rung+chuong');
     expect(encoded).toContain('k=audio');
+    expect(encoded).not.toContain('s=');
     expect(decodeFilterHash(encoded)).toEqual(filter);
     expect(decodeFilterHash(`#${encoded}`)).toEqual(filter);
-    expect(decodeFilterHash('k=invalid_kind')).toEqual(emptyFilter);
+
+    const withSort: CatalogFilter = { ...filter, sort: 'newest' };
+    expect(decodeFilterHash(encodeFilterHash(withSort))).toEqual(withSort);
+    expect(decodeFilterHash('k=invalid_kind&s=invalid_sort')).toEqual(emptyFilter);
   });
 
-  it('formats Vietnamese file sizes, large-file flag, and Drive URLs', () => {
+  it('formats Vietnamese file sizes, thumbnail rules, Zalo share text, and Drive URLs', () => {
     expect(formatSizeVN(11.06)).toBe('11,1 MB');
     expect(formatSizeVN('')).toBe('');
     expect(isLargeFile(100)).toBe(false);
     expect(isLargeFile(100.1)).toBe(true);
+    expect(shouldLoadThumbnail('audio')).toBe(false);
+    expect(shouldLoadThumbnail('other')).toBe(false);
+    expect(shouldLoadThumbnail('image')).toBe(true);
+    expect(shouldLoadThumbnail('pdf')).toBe(true);
     expect(buildDriveUrls('abc_123')).toEqual({
       viewUrl: 'https://drive.google.com/file/d/abc_123/view',
       downloadUrl: 'https://drive.google.com/uc?export=download&id=abc_123',
       thumbnailUrl: 'https://drive.google.com/thumbnail?id=abc_123&sz=w320',
+      previewLargeUrl: 'https://drive.google.com/thumbnail?id=abc_123&sz=w1200',
     });
+
+    const index = buildClientIndex(sampleRows);
+    const shareText = formatSavedItemsForShare(index.items.slice(0, 2));
+    expect(shareText).toContain('1. ');
+    expect(shareText).toContain('https://drive.google.com/file/d/');
   });
 
-  it('renders XSS payloads (<script>, <img onerror>) via textContent only without creating injected elements', () => {
+  it('renders XSS payloads (<script>, <img onerror>) via textContent only even with query highlights', () => {
     const xssRow: CatalogTuple = [
       'safe_id_1',
       '<img src=x onerror=alert(1)><script>evil()</script>.jpg',
@@ -137,7 +225,6 @@ describe('search-engine', () => {
     const index = buildClientIndex([xssRow]);
     const item = index.items[0]!;
 
-    // Minimal fake Document that tracks textContent vs innerHTML and created tags
     const createdTags: string[] = [];
     let innerHtmlCalls = 0;
 
@@ -182,23 +269,30 @@ describe('search-engine', () => {
       },
     } as unknown as Document;
 
-    const card = renderResultCard(item, () => {}, fakeDoc) as unknown as FakeNode;
+    const row = renderResultRow(
+      item,
+      { queryTokens: ['evil'], isSaved: true },
+      fakeDoc,
+    ) as unknown as FakeNode;
 
-    // Zero innerHTML writes during normal card rendering (SVG fallback only on img error)
+    // Zero innerHTML writes anywhere in row construction
     expect(innerHtmlCalls).toBe(0);
     // No <script> or <svg> elements were created from user strings
     expect(createdTags).not.toContain('script');
     expect(createdTags).not.toContain('svg');
 
-    // Title textContent holds the exact literal XSS string (card > card-main > card-top > card-body > h2.card-title)
-    const main = card.children[0]!;
-    const top = main.children[0]!;
-    const body = top.children[1]!;
-    const title = body.children[1]!;
-    expect(title.textContent).toBe('<img src=x onerror=alert(1)><script>evil()</script>.jpg');
+    // row > row-content > row-body > a.row-title contains highlighted child spans/marks holding literal text
+    const content = row.children[0]!;
+    const body = content.children[1]!;
+    const title = body.children[0]!;
+    const reconstructedTitle =
+      title.children.length > 0
+        ? title.children.map((c) => c.textContent).join('')
+        : title.textContent;
+    expect(reconstructedTitle).toBe('<img src=x onerror=alert(1)><script>evil()</script>.jpg');
   });
 
-  it('meets performance targets on 20,000 fake rows (index build < 4000 ms, each filter < 100 ms)', () => {
+  it('meets performance targets on 20,000 fake rows (index build < 4000 ms, filter + contextual counts < 100 ms)', () => {
     const COUNT = 20_000;
     const rows: CatalogTuple[] = new Array<CatalogTuple>(COUNT);
     const kinds = ['audio', 'video', 'image', 'pdf', 'doc'] as const;
@@ -215,6 +309,7 @@ describe('search-engine', () => {
         `Common, Nhóm ${i % 25}`,
         i % 7 === 0 ? 'Phật Đản, Đạo tràng' : '',
         Number(((i % 150) + 0.5).toFixed(2)),
+        `2026-12-0${(i % 9) + 1} 10:00`,
       ];
     }
 
@@ -224,6 +319,11 @@ describe('search-engine', () => {
 
     const tQueryStart = performance.now();
     const queryHits = filterCatalog(index, { ...emptyFilter, query: 'rung chuong' });
+    const facetCounts = computeContextualKindCounts(index, {
+      query: 'rung chuong',
+      tag: '',
+      folder: '',
+    });
     const queryMs = performance.now() - tQueryStart;
 
     const tComboStart = performance.now();
@@ -232,14 +332,16 @@ describe('search-engine', () => {
       kind: 'pdf',
       tag: 'phat dan',
       folder: '00. Common',
+      sort: 'newest',
     });
     const comboMs = performance.now() - tComboStart;
 
     expect(queryHits).toHaveLength(COUNT / 40);
+    expect(facetCounts.total).toBe(COUNT / 40);
     expect(comboHits.length).toBeGreaterThan(0);
 
     console.info(
-      `[bench-web] 20,000 rows: buildIndex=${buildMs.toFixed(1)}ms, query2w=${queryMs.toFixed(2)}ms, comboFilter=${comboMs.toFixed(2)}ms`,
+      `[bench-web] 20,000 rows: buildIndex=${buildMs.toFixed(1)}ms, query+facets=${queryMs.toFixed(2)}ms, combo+sort=${comboMs.toFixed(2)}ms`,
     );
 
     expect(buildMs).toBeLessThan(4000);

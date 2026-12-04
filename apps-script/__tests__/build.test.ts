@@ -50,6 +50,9 @@ describe('apps-script build', () => {
     expect(html).not.toContain('/* CLIENT_JS */');
     expect(html).toContain('.app-header');
     expect(html).toContain('searchInput');
+    expect(html).toContain('savedModal');
+    expect(html).toContain('tagModal');
+    expect(html).toContain('lightboxModal');
 
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
       timeZone: string;
@@ -82,7 +85,7 @@ describe('apps-script build', () => {
     expect(() => new Function(strippedScript)).not.toThrow();
   });
 
-  it('executes HtmlService-sanitized dist/index.html in jsdom, calls getCatalog, and renders result cards', async () => {
+  it('executes HtmlService-sanitized dist/index.html in jsdom, renders compact rows, bookmarks, and filters folders/tags', async () => {
     const rawHtml = readFileSync(resolve(distDir, 'index.html'), 'utf8');
     const sanitizedHtml = rawHtml.replace(
       /<script>([\s\S]*?)<\/script>/i,
@@ -90,7 +93,7 @@ describe('apps-script build', () => {
     );
 
     const mockPayload = JSON.stringify({
-      v: 1,
+      v: 2,
       updatedAt: '2026-12-03 16:00',
       rows: [
         [
@@ -101,6 +104,17 @@ describe('apps-script build', () => {
           'Nhạc SP - CTN, RUNG CHUÔNG CHÙA',
           'Phật Đản',
           4.2,
+          '2026-12-03 15:00',
+        ],
+        [
+          'img456',
+          '02. Ảnh Lễ Hoa Đăng.jpg',
+          'image',
+          '01. Ảnh giới thiệu CTN',
+          'Ảnh giới thiệu CTN',
+          'Vu Lan',
+          3.8,
+          '2026-12-04 08:00',
         ],
       ],
     });
@@ -141,21 +155,71 @@ describe('apps-script build', () => {
     });
 
     const doc = dom.window.document;
-    // Allow JSDOM's queued DOMContentLoaded handler to execute
     await new Promise<void>((resolveTick) => setTimeout(resolveTick, 0));
     expect(getCatalogCalls).toBe(1);
     expect(doc.getElementById('loadingBox')?.classList.contains('hidden')).toBe(true);
     expect(doc.getElementById('errorBox')?.classList.contains('hidden')).toBe(true);
 
-    const cards = doc.querySelectorAll('#resultsList .card');
-    expect(cards).toHaveLength(1);
-    expect(cards[0]?.querySelector('.card-title')?.textContent).toBe('01. Rung Chuông Chùa.mp3');
-    const openLink = cards[0]?.querySelector('a.btn-primary');
+    const rows = doc.querySelectorAll('#resultsList .row-item');
+    expect(rows).toHaveLength(2);
+
+    // Image item loads <img> thumbnail; audio item uses crisp SVG without wasted <img> request
+    expect(rows[0]?.querySelector('.row-title')?.textContent).toBe('02. Ảnh Lễ Hoa Đăng.jpg');
+    expect(rows[0]?.querySelector('.row-thumb img')).not.toBeNull();
+    expect(rows[1]?.querySelector('.row-title')?.textContent).toBe('01. Rung Chuông Chùa.mp3');
+    expect(rows[1]?.querySelector('.row-thumb img')).toBeNull();
+
+    const openLink = rows[1]?.querySelector('a.btn-primary');
     expect(openLink?.getAttribute('href')).toBe('https://drive.google.com/file/d/file123/view');
+
+    // Toggle bookmark on first row -> Saved badge updates to 1
+    const saveBtn = rows[0]?.querySelector('button.btn-save') as HTMLButtonElement | null;
+    expect(saveBtn?.getAttribute('aria-pressed')).toBe('false');
+    saveBtn?.click();
+    expect(doc.getElementById('savedCountBadge')?.textContent).toBe('1');
+    expect(doc.getElementById('savedDrawerBtn')?.getAttribute('aria-label')).toContain('1 mục');
+
+    // Click inline folder button on row -> filters down to that folder
+    const folderBtn = rows[1]?.querySelector('button.row-folder-btn') as HTMLButtonElement | null;
+    folderBtn?.click();
+    expect(doc.querySelectorAll('#resultsList .row-item')).toHaveLength(1);
+    expect(doc.getElementById('resultCount')?.textContent).toBe('1 kết quả');
+
     expect(doc.getElementById('footerText')?.textContent).toBe(
       'Danh mục cập nhật lúc 2026-12-03 16:00',
     );
-    // Search input uses type="text" so browser does not render a duplicate native clear button
     expect(doc.getElementById('searchInput')?.getAttribute('type')).toBe('text');
+
+    // Reset filter, open Tag modal, filter tag list, press Escape -> modal closes & focus returns
+    (doc.getElementById('resetAllBtn') as HTMLButtonElement | null)?.click();
+    const openTagBtn = doc.getElementById('openTagModalBtn') as HTMLButtonElement;
+    openTagBtn.click();
+    expect(doc.getElementById('tagModal')?.classList.contains('hidden')).toBe(false);
+    const tagSearch = doc.getElementById('tagSearchInput') as HTMLInputElement;
+    tagSearch.value = 'vu lan';
+    tagSearch.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    expect(doc.querySelectorAll('#tagModalList .tag-option-btn')).toHaveLength(1);
+
+    doc.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(doc.getElementById('tagModal')?.classList.contains('hidden')).toBe(true);
+    expect(doc.activeElement).toBe(openTagBtn);
+
+    // Open Image Lightbox via image row thumbnail button -> shows w1200 preview
+    const imgThumbBtn = doc.querySelector(
+      '#resultsList .row-thumb-btn',
+    ) as HTMLButtonElement | null;
+    imgThumbBtn?.click();
+    expect(doc.getElementById('lightboxModal')?.classList.contains('hidden')).toBe(false);
+    expect(doc.getElementById('lightboxImg')?.getAttribute('src')).toContain('sz=w1200');
+    doc.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(doc.getElementById('lightboxModal')?.classList.contains('hidden')).toBe(true);
+
+    // Search input highlights matched Vietnamese prefix with <mark class="hl-mark">
+    const searchInputEl = doc.getElementById('searchInput') as HTMLInputElement;
+    searchInputEl.value = 'rung chuong';
+    searchInputEl.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    await new Promise<void>((resolveTick) => setTimeout(resolveTick, 160));
+    const marks = doc.querySelectorAll('#resultsList mark.hl-mark');
+    expect(marks.length).toBeGreaterThanOrEqual(2);
   });
 });
