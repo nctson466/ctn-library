@@ -16,6 +16,6 @@
     "forceConsistentCasingInFileNames": true,
     "types": ["google-apps-script", "node"]
   },
-  "include": ["src/**/*.ts", "apps-script/**/*.ts"],
+  "include": ["src/**/*.ts", "apps-script/**/*.ts", "tools/**/*.ts"],
   "exclude": ["node_modules", "apps-script/dist"]
 }
