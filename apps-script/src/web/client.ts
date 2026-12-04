@@ -1,20 +1,30 @@
 import { FILE_KINDS, type FileKind } from '../../../src/shared/files';
+import { normalize } from '../../../src/shared/normalize';
+import { parseQuery } from '../../../src/shared/search';
 import { callOnceWithTimeout, callWithDeadline } from './async-guard';
-import type { CatalogPayload } from './catalog-data';
+import { isValidDriveId, type CatalogPayload } from './catalog-data';
 import {
   KIND_LABELS,
+  SORT_MODES,
   buildClientIndex,
   buildDriveUrls,
   collectTopTags,
+  computeContextualKindCounts,
+  computeHighlightSegments,
   decodeFilterHash,
   encodeFilterHash,
   filterCatalog,
+  filterTagList,
+  formatSavedItemsForShare,
   formatSizeVN,
   isLargeFile,
   listChildFolders,
+  shouldLoadThumbnail,
   type CatalogFilter,
   type ClientCatalogIndex,
   type IndexedItem,
+  type SortMode,
+  type TagCountInfo,
 } from './search-engine';
 
 declare const google:
@@ -41,111 +51,264 @@ const PAGE_SIZE = 50;
 const DEBOUNCE_MS = 120;
 const LOCATION_TIMEOUT_MS = 1500;
 const CATALOG_TIMEOUT_MS = 25_000;
+const SAVED_STORAGE_KEY = 'ctn_saved_ids_v1';
+const RECENT_STORAGE_KEY = 'ctn_recent_ids_v1';
+const MAX_SAVED_IDS = 100;
+const MAX_RECENT_IDS = 5;
 
-// Static hardcoded SVG icons only (never populated with user data)
-const KIND_SVGS: Readonly<Record<FileKind, string>> = {
-  audio:
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>',
-  video:
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="15" height="14" rx="2"/><polygon points="23 7 17 12 23 17 23 7"/></svg>',
-  image:
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>',
-  pdf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/></svg>',
-  doc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/></svg>',
-  other:
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>',
+/* Avoid literal "//" so Apps Script HtmlService never strips anything */
+const SVG_NS = ['http:', '', 'www.w3.org', '2000', 'svg'].join('/');
+
+type SvgChildSpec = readonly [tag: string, attrs: Readonly<Record<string, string>>];
+
+export type IconName = FileKind | 'folder' | 'download' | 'bookmarkOutline' | 'bookmarkFilled';
+
+const ICON_SPECS: Readonly<
+  Record<IconName, { filled?: boolean; children: readonly SvgChildSpec[] }>
+> = {
+  audio: {
+    children: [
+      ['path', { d: 'M9 18V5l12-2v13' }],
+      ['circle', { cx: '6', cy: '18', r: '3' }],
+      ['circle', { cx: '18', cy: '16', r: '3' }],
+    ],
+  },
+  video: {
+    children: [
+      ['rect', { x: '2', y: '5', width: '15', height: '14', rx: '2' }],
+      ['polygon', { points: '23 7 17 12 23 17 23 7' }],
+    ],
+  },
+  image: {
+    children: [
+      ['rect', { x: '3', y: '3', width: '18', height: '18', rx: '2' }],
+      ['circle', { cx: '8.5', cy: '8.5', r: '1.5' }],
+      ['path', { d: 'M21 15l-5-5L5 21' }],
+    ],
+  },
+  pdf: {
+    children: [
+      ['path', { d: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z' }],
+      ['polyline', { points: '14 2 14 8 20 8' }],
+      ['line', { x1: '8', y1: '13', x2: '16', y2: '13' }],
+      ['line', { x1: '8', y1: '17', x2: '16', y2: '17' }],
+    ],
+  },
+  doc: {
+    children: [
+      ['path', { d: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z' }],
+      ['polyline', { points: '14 2 14 8 20 8' }],
+      ['line', { x1: '8', y1: '13', x2: '16', y2: '13' }],
+    ],
+  },
+  other: {
+    children: [
+      ['path', { d: 'M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z' }],
+      ['polyline', { points: '13 2 13 9 20 9' }],
+    ],
+  },
+  folder: {
+    children: [
+      ['path', { d: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' }],
+    ],
+  },
+  download: {
+    children: [
+      ['path', { d: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4' }],
+      ['polyline', { points: '7 10 12 15 17 10' }],
+      ['line', { x1: '12', y1: '15', x2: '12', y2: '3' }],
+    ],
+  },
+  bookmarkOutline: {
+    children: [['path', { d: 'M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z' }]],
+  },
+  bookmarkFilled: {
+    filled: true,
+    children: [['path', { d: 'M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z' }]],
+  },
 };
 
-const FOLDER_SVG =
-  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+/**
+ * Creates a static vector icon element using DOM APIs only (zero innerHTML).
+ * Falls back cleanly to an aria-hidden <span> in minimal unit-test fake Documents.
+ */
+function createSvgIcon(name: IconName, doc: Document): HTMLElement {
+  const wrap = doc.createElement('span');
+  wrap.setAttribute('aria-hidden', 'true');
 
-function createIconFallback(kind: FileKind, doc: Document): HTMLElement {
-  const span = doc.createElement('span');
-  span.setAttribute('aria-hidden', 'true');
-  span.innerHTML = KIND_SVGS[kind] ?? KIND_SVGS.other;
-  return span;
+  if (typeof doc.createElementNS !== 'function') {
+    return wrap;
+  }
+
+  const spec = ICON_SPECS[name];
+  const svg = doc.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', spec.filled ? 'currentColor' : 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+
+  for (const [childTag, attrs] of spec.children) {
+    const child = doc.createElementNS(SVG_NS, childTag);
+    for (const key of Object.keys(attrs)) {
+      child.setAttribute(key, attrs[key]!);
+    }
+    svg.appendChild(child);
+  }
+
+  wrap.appendChild(svg as unknown as HTMLElement);
+  return wrap;
+}
+
+function appendHighlightedText(
+  target: HTMLElement,
+  text: string,
+  tokens: readonly string[],
+  doc: Document,
+): void {
+  if (tokens.length === 0) {
+    target.textContent = text;
+    return;
+  }
+
+  const segments = computeHighlightSegments(text, tokens);
+  if (segments.length <= 1 && !segments[0]?.highlight) {
+    target.textContent = text;
+    return;
+  }
+
+  for (const seg of segments) {
+    const el = doc.createElement(seg.highlight ? 'mark' : 'span');
+    if (seg.highlight) {
+      el.className = 'hl-mark';
+    }
+    el.textContent = seg.text;
+    target.appendChild(el);
+  }
+}
+
+export interface RenderRowOptions {
+  onTagClick?: (tag: string) => void;
+  onFolderClick?: (folder: string) => void;
+  onOpenItem?: (item: IndexedItem) => void;
+  onPreviewImage?: (item: IndexedItem, opener: HTMLElement) => void;
+  onToggleSave?: (item: IndexedItem) => void;
+  isSaved?: boolean;
+  queryTokens?: readonly string[];
 }
 
 /**
- * Safely creates a two-tier Editorial result card DOM element using
- * textContent / createElement / setAttribute only.
- * User-controlled strings (name, folder, tags) are NEVER passed to innerHTML.
+ * Safely creates a Unified Compact Row DOM element using createElement / textContent / setAttribute only.
+ * User-controlled strings (name, folder, tags, modifiedTime) are NEVER passed to innerHTML.
  */
-export function renderResultCard(
+export function renderResultRow(
   item: IndexedItem,
-  onTagClick: (tag: string) => void,
+  optionsOrTagHandler: RenderRowOptions | ((tag: string) => void) = {},
   doc: Document = document,
 ): HTMLElement {
+  const opts: RenderRowOptions =
+    typeof optionsOrTagHandler === 'function'
+      ? { onTagClick: optionsOrTagHandler }
+      : optionsOrTagHandler;
+
   const urls = buildDriveUrls(item.id);
-  const card = doc.createElement('article');
-  card.className = 'card';
+  const tokens = opts.queryTokens ?? [];
+  const isSaved = Boolean(opts.isSaved);
 
-  const main = doc.createElement('div');
-  main.className = 'card-main';
+  const row = doc.createElement('article');
+  row.className = 'row-item';
 
-  const top = doc.createElement('div');
-  top.className = 'card-top';
+  const content = doc.createElement('div');
+  content.className = 'row-content';
 
-  // Thumbnail with fallback to static SVG icon on error
-  const thumb = doc.createElement('div');
-  thumb.className = `card-thumb kind-${item.kind}`;
-  const img = doc.createElement('img');
-  img.setAttribute('src', urls.thumbnailUrl);
-  img.setAttribute('alt', '');
-  img.setAttribute('loading', 'lazy');
-  img.addEventListener('error', () => {
-    thumb.textContent = '';
-    thumb.appendChild(createIconFallback(item.kind, doc));
-  });
-  thumb.appendChild(img);
-  top.appendChild(thumb);
+  const isImage = item.kind === 'image';
+  const thumb = doc.createElement(isImage ? 'button' : 'div');
+  thumb.className = isImage
+    ? `row-thumb row-thumb-btn kind-${item.kind}`
+    : `row-thumb kind-${item.kind}`;
 
-  // Body
+  if (isImage) {
+    (thumb as HTMLButtonElement).type = 'button';
+    thumb.setAttribute('aria-label', `Xem ảnh lớn: ${item.name}`);
+    thumb.addEventListener('click', () => {
+      opts.onPreviewImage?.(item, thumb);
+    });
+  }
+
+  if (shouldLoadThumbnail(item.kind)) {
+    const img = doc.createElement('img');
+    img.setAttribute('src', urls.thumbnailUrl);
+    img.setAttribute('alt', '');
+    img.setAttribute('loading', 'lazy');
+    img.addEventListener('error', () => {
+      thumb.textContent = '';
+      thumb.appendChild(createSvgIcon(item.kind, doc));
+    });
+    thumb.appendChild(img);
+  } else {
+    thumb.appendChild(createSvgIcon(item.kind, doc));
+  }
+  content.appendChild(thumb);
+
   const body = doc.createElement('div');
-  body.className = 'card-body';
+  body.className = 'row-body';
 
-  const kicker = doc.createElement('div');
-  kicker.className = 'card-kicker';
+  const titleLink = doc.createElement('a');
+  titleLink.className = 'row-title';
+  titleLink.setAttribute('href', urls.viewUrl);
+  titleLink.setAttribute('target', '_blank');
+  titleLink.setAttribute('rel', 'noopener');
+  appendHighlightedText(titleLink, item.name, tokens, doc);
+  titleLink.addEventListener('click', () => {
+    opts.onOpenItem?.(item);
+  });
+  body.appendChild(titleLink);
+
+  const meta = doc.createElement('div');
+  meta.className = 'row-meta';
 
   const kindPill = doc.createElement('span');
   kindPill.className = `kind-pill kind-${item.kind}`;
   kindPill.textContent = KIND_LABELS[item.kind];
-  kicker.appendChild(kindPill);
+  meta.appendChild(kindPill);
 
   const sizeLabel = formatSizeVN(item.sizeMB);
   if (sizeLabel) {
     const sizeSpan = doc.createElement('span');
     sizeSpan.className = 'size-text';
     sizeSpan.textContent = sizeLabel;
-    kicker.appendChild(sizeSpan);
+    meta.appendChild(sizeSpan);
   }
-  body.appendChild(kicker);
-
-  const title = doc.createElement('h2');
-  title.className = 'card-title';
-  title.textContent = item.name;
-  body.appendChild(title);
 
   if (item.folder) {
-    const folderEl = doc.createElement('div');
-    folderEl.className = 'card-folder';
-    folderEl.textContent = item.folder;
-    body.appendChild(folderEl);
+    const folderBtn = doc.createElement('button');
+    folderBtn.type = 'button';
+    folderBtn.className = 'row-folder-btn';
+    folderBtn.setAttribute('title', 'Lọc toàn bộ file trong thư mục này');
+    folderBtn.appendChild(createSvgIcon('folder', doc));
+    const folderSpan = doc.createElement('span');
+    folderSpan.textContent = item.folder;
+    folderBtn.appendChild(folderSpan);
+    folderBtn.addEventListener('click', () => {
+      opts.onFolderClick?.(item.folder);
+    });
+    meta.appendChild(folderBtn);
   }
 
-  top.appendChild(body);
-  main.appendChild(top);
+  body.appendChild(meta);
 
   if (item.autoTags.length > 0 || item.manualTags.length > 0) {
     const tagsWrap = doc.createElement('div');
-    tagsWrap.className = 'card-tags';
+    tagsWrap.className = 'row-tags';
 
     for (const tag of item.autoTags) {
       const btn = doc.createElement('button');
       btn.type = 'button';
       btn.className = 'tag-pill';
       btn.textContent = tag;
-      btn.addEventListener('click', () => onTagClick(tag));
+      btn.addEventListener('click', () => opts.onTagClick?.(tag));
       tagsWrap.appendChild(btn);
     }
     for (const tag of item.manualTags) {
@@ -153,53 +316,154 @@ export function renderResultCard(
       btn.type = 'button';
       btn.className = 'tag-pill manual';
       btn.textContent = tag;
-      btn.addEventListener('click', () => onTagClick(tag));
+      btn.addEventListener('click', () => opts.onTagClick?.(tag));
       tagsWrap.appendChild(btn);
     }
-    main.appendChild(tagsWrap);
+    body.appendChild(tagsWrap);
   }
 
   if (isLargeFile(item.sizeMB)) {
     const note = doc.createElement('p');
     note.className = 'large-file-note';
     note.textContent = 'File lớn: Google sẽ hỏi xác nhận trước khi tải.';
-    main.appendChild(note);
+    body.appendChild(note);
   }
 
-  card.appendChild(main);
+  content.appendChild(body);
+  row.appendChild(content);
 
-  // Split editorial footer action bar
-  const foot = doc.createElement('div');
-  foot.className = 'card-foot';
+  const actions = doc.createElement('div');
+  actions.className = 'row-actions';
 
   const openLink = doc.createElement('a');
-  openLink.className = 'btn-action btn-primary';
+  openLink.className = 'btn-primary';
   openLink.setAttribute('href', urls.viewUrl);
   openLink.setAttribute('target', '_blank');
   openLink.setAttribute('rel', 'noopener');
-  openLink.textContent = 'Mở file';
-  foot.appendChild(openLink);
+  openLink.textContent = 'Mở';
+  openLink.addEventListener('click', () => {
+    opts.onOpenItem?.(item);
+  });
+  actions.appendChild(openLink);
 
   const downloadLink = doc.createElement('a');
-  downloadLink.className = 'btn-action btn-secondary';
+  downloadLink.className = 'btn-icon';
   downloadLink.setAttribute('href', urls.downloadUrl);
   downloadLink.setAttribute('target', '_blank');
   downloadLink.setAttribute('rel', 'noopener');
-  downloadLink.textContent = 'Tải về';
-  foot.appendChild(downloadLink);
+  downloadLink.setAttribute('aria-label', `Tải về ${item.name}`);
+  downloadLink.setAttribute('title', 'Tải về');
+  downloadLink.appendChild(createSvgIcon('download', doc));
+  actions.appendChild(downloadLink);
 
-  card.appendChild(foot);
-  return card;
+  const saveBtn = doc.createElement('button');
+  saveBtn.type = 'button';
+  saveBtn.className = isSaved ? 'btn-icon btn-save saved' : 'btn-icon btn-save';
+  saveBtn.setAttribute(
+    'aria-label',
+    isSaved ? `Bỏ lưu ${item.name}` : `Lưu vào giỏ chuẩn bị lễ: ${item.name}`,
+  );
+  saveBtn.setAttribute('aria-pressed', isSaved ? 'true' : 'false');
+  saveBtn.setAttribute('title', isSaved ? 'Bỏ lưu' : 'Lưu vào Giỏ chuẩn bị lễ');
+  saveBtn.appendChild(createSvgIcon(isSaved ? 'bookmarkFilled' : 'bookmarkOutline', doc));
+  saveBtn.addEventListener('click', () => {
+    opts.onToggleSave?.(item);
+  });
+  actions.appendChild(saveBtn);
+
+  row.appendChild(actions);
+  return row;
+}
+
+export const renderResultCard = renderResultRow;
+
+function readStoredIdList(key: string, maxItems: number): string[] {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const result: string[] = [];
+    for (const entry of parsed) {
+      if (typeof entry === 'string' && isValidDriveId(entry) && !result.includes(entry)) {
+        result.push(entry);
+        if (result.length >= maxItems) break;
+      }
+    }
+    return result;
+  } catch {
+    return [];
+  }
+}
+
+function writeStoredIdList(key: string, ids: readonly string[]): void {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(ids));
+  } catch {
+    /* Ignore quota or restricted iframe storage errors */
+  }
+}
+
+function copyTextSafe(text: string, onDone: (ok: boolean) => void): void {
+  if (!text) {
+    onDone(false);
+    return;
+  }
+
+  const fallbackCopy = (): boolean => {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', 'true');
+      ta.style.position = 'fixed';
+      ta.style.top = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    navigator.clipboard
+      .writeText(text)
+      .then(() => onDone(true))
+      .catch(() => onDone(fallbackCopy()));
+    return;
+  }
+
+  onDone(fallbackCopy());
+}
+
+function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  const nodes = container.querySelectorAll<HTMLElement>(
+    'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+  );
+  return Array.from(nodes).filter((el) => !el.classList.contains('hidden'));
 }
 
 function initApp(): void {
+  const appHeader = document.getElementById('appHeader');
   const searchInput = document.getElementById('searchInput') as HTMLInputElement | null;
   const clearSearchBtn = document.getElementById('clearSearchBtn') as HTMLButtonElement | null;
+  const savedDrawerBtn = document.getElementById('savedDrawerBtn') as HTMLButtonElement | null;
+  const savedCountBadge = document.getElementById('savedCountBadge');
+  const discoveryStrip = document.getElementById('discoveryStrip');
+  const quickSuggestRow = document.getElementById('quickSuggestRow');
+  const quickChips = document.getElementById('quickChips');
+  const recentRow = document.getElementById('recentRow');
+  const recentList = document.getElementById('recentList');
   const resultCount = document.getElementById('resultCount');
   const kindChips = document.getElementById('kindChips');
-  const tagSelect = document.getElementById('tagSelect') as HTMLSelectElement | null;
+  const openTagModalBtn = document.getElementById('openTagModalBtn') as HTMLButtonElement | null;
+  const activeTagLabel = document.getElementById('activeTagLabel');
   const toggleFoldersBtn = document.getElementById('toggleFoldersBtn') as HTMLButtonElement | null;
+  const shareFilterBtn = document.getElementById('shareFilterBtn') as HTMLButtonElement | null;
   const resetAllBtn = document.getElementById('resetAllBtn') as HTMLButtonElement | null;
+  const sortSelect = document.getElementById('sortSelect') as HTMLSelectElement | null;
   const activeBadges = document.getElementById('activeBadges');
   const folderPanel = document.getElementById('folderPanel');
   const breadcrumbs = document.getElementById('breadcrumbs');
@@ -213,6 +477,34 @@ function initApp(): void {
   const loadMoreWrap = document.getElementById('loadMoreWrap');
   const loadMoreBtn = document.getElementById('loadMoreBtn');
   const footerText = document.getElementById('footerText');
+  const backToTopBtn = document.getElementById('backToTopBtn');
+  const toastBox = document.getElementById('toastBox');
+
+  /* Modals */
+  const tagModal = document.getElementById('tagModal');
+  const closeTagModalBtn = document.getElementById('closeTagModalBtn');
+  const tagSearchInput = document.getElementById('tagSearchInput') as HTMLInputElement | null;
+  const tagModalList = document.getElementById('tagModalList');
+
+  const savedModal = document.getElementById('savedModal');
+  const closeSavedModalBtn = document.getElementById('closeSavedModalBtn');
+  const savedList = document.getElementById('savedList');
+  const clearSavedBtn = document.getElementById('clearSavedBtn');
+  const copySavedBtn = document.getElementById('copySavedBtn');
+
+  const lightboxModal = document.getElementById('lightboxModal');
+  const closeLightboxBtn = document.getElementById('closeLightboxBtn');
+  const lightboxTitle = document.getElementById('lightboxTitle');
+  const lightboxFolder = document.getElementById('lightboxFolder');
+  const lightboxImg = document.getElementById('lightboxImg') as HTMLImageElement | null;
+  const lightboxDriveLink = document.getElementById(
+    'lightboxDriveLink',
+  ) as HTMLAnchorElement | null;
+  const lightboxDownloadLink = document.getElementById(
+    'lightboxDownloadLink',
+  ) as HTMLAnchorElement | null;
+  const prevImgBtn = document.getElementById('prevImgBtn');
+  const nextImgBtn = document.getElementById('nextImgBtn');
 
   if (!searchInput || !resultsList || !loadingBox || !errorBox || !emptyBox) {
     return;
@@ -222,17 +514,76 @@ function initApp(): void {
     items: [],
     kindCounts: { audio: 0, video: 0, image: 0, pdf: 0, doc: 0, other: 0 },
   };
+  let itemsById = new Map<string, IndexedItem>();
+  let allTags: TagCountInfo[] = [];
   let filteredItems: IndexedItem[] = [];
+  let currentQueryTokens: string[] = [];
   let renderedCount = 0;
   let foldersOpen = false;
   let debounceTimer: number | undefined;
+  let toastTimer: number | undefined;
+
+  let savedIds: string[] = readStoredIdList(SAVED_STORAGE_KEY, MAX_SAVED_IDS);
+  let savedIdSet = new Set<string>(savedIds);
+  let recentIds: string[] = readStoredIdList(RECENT_STORAGE_KEY, MAX_RECENT_IDS);
+
+  let activeModal: HTMLElement | null = null;
+  let modalOpener: HTMLElement | null = null;
+  let lightboxImages: IndexedItem[] = [];
+  let lightboxIdx = 0;
 
   const filter: CatalogFilter = {
     query: '',
     kind: '',
     tag: '',
     folder: '',
+    sort: 'default',
   };
+
+  function showToast(message: string): void {
+    if (!toastBox) return;
+    toastBox.textContent = message;
+    toastBox.classList.remove('hidden');
+    if (toastTimer !== undefined) {
+      window.clearTimeout(toastTimer);
+    }
+    toastTimer = window.setTimeout(() => {
+      toastBox.classList.add('hidden');
+    }, 2400);
+  }
+
+  function openModal(
+    modalEl: HTMLElement | null,
+    opener: HTMLElement | null,
+    initialFocusEl?: HTMLElement | null,
+  ): void {
+    if (!modalEl) return;
+    activeModal = modalEl;
+    modalOpener = opener;
+    modalEl.classList.remove('hidden');
+    const target = initialFocusEl ?? getFocusableElements(modalEl)[0];
+    target?.focus();
+  }
+
+  function closeActiveModal(): void {
+    if (!activeModal) return;
+    activeModal.classList.add('hidden');
+    const opener = modalOpener;
+    activeModal = null;
+    modalOpener = null;
+    opener?.focus();
+  }
+
+  function syncSavedButtonUi(): void {
+    const count = savedIds.length;
+    if (savedDrawerBtn) {
+      savedDrawerBtn.setAttribute('aria-label', `Giỏ chuẩn bị lễ, đã lưu ${count} mục`);
+    }
+    if (savedCountBadge) {
+      savedCountBadge.textContent = String(count);
+      savedCountBadge.classList.toggle('hidden', count <= 0);
+    }
+  }
 
   function syncUrlHash(): void {
     const hash = encodeFilterHash(filter);
@@ -244,18 +595,104 @@ function initApp(): void {
       const nextUrl = hash ? `#${hash}` : window.location.pathname + window.location.search;
       window.history.replaceState(null, '', nextUrl);
     } catch {
-      // Ignore history errors in restricted frames
+      /* Ignore history errors in restricted frames */
     }
   }
 
   function hasActiveFilters(): boolean {
-    return Boolean(filter.query.trim() || filter.kind || filter.tag || filter.folder);
+    return Boolean(
+      filter.query.trim() ||
+      filter.kind ||
+      filter.tag ||
+      filter.folder ||
+      (filter.sort && filter.sort !== 'default'),
+    );
   }
 
-  function createBentoTile(label: string, count: number, isActive: boolean, onClick: () => void) {
+  function recordRecentOpen(item: IndexedItem): void {
+    recentIds = [item.id, ...recentIds.filter((id) => id !== item.id)].slice(0, MAX_RECENT_IDS);
+    writeStoredIdList(RECENT_STORAGE_KEY, recentIds);
+    renderDiscoveryStrip();
+  }
+
+  function toggleSavedItem(item: IndexedItem): void {
+    if (savedIdSet.has(item.id)) {
+      savedIds = savedIds.filter((id) => id !== item.id);
+      savedIdSet = new Set<string>(savedIds);
+      showToast('Đã bỏ khỏi Giỏ chuẩn bị lễ');
+    } else {
+      savedIds = [...savedIds, item.id].slice(-MAX_SAVED_IDS);
+      savedIdSet = new Set<string>(savedIds);
+      showToast('Đã lưu vào Giỏ chuẩn bị lễ');
+    }
+    writeStoredIdList(SAVED_STORAGE_KEY, savedIds);
+    syncSavedButtonUi();
+    rerenderVisibleRows();
+  }
+
+  function renderDiscoveryStrip(): void {
+    if (!discoveryStrip || !quickSuggestRow || !quickChips || !recentRow || !recentList) {
+      return;
+    }
+
+    const isIdleBrowse = !filter.query.trim() && !filter.tag && !filter.folder;
+    if (!isIdleBrowse || catalogIndex.items.length === 0) {
+      discoveryStrip.classList.add('hidden');
+      return;
+    }
+
+    /* Quick chips from top 5 real tags */
+    quickChips.textContent = '';
+    const suggestions = allTags.slice(0, 5);
+    for (const s of suggestions) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'quick-chip';
+      btn.textContent = s.label;
+      btn.addEventListener('click', () => {
+        filter.tag = s.label;
+        applyFilters();
+      });
+      quickChips.appendChild(btn);
+    }
+    quickSuggestRow.classList.toggle('hidden', suggestions.length === 0);
+
+    /* Recent items */
+    recentList.textContent = '';
+    const validRecent: IndexedItem[] = [];
+    for (const id of recentIds) {
+      const found = itemsById.get(id);
+      if (found) validRecent.push(found);
+    }
+
+    for (const item of validRecent) {
+      const urls = buildDriveUrls(item.id);
+      const link = document.createElement('a');
+      link.className = 'recent-link';
+      link.setAttribute('href', urls.viewUrl);
+      link.setAttribute('target', '_blank');
+      link.setAttribute('rel', 'noopener');
+      link.textContent = item.name;
+      recentList.appendChild(link);
+    }
+    recentRow.classList.toggle('hidden', validRecent.length === 0);
+
+    const anyDiscovery = suggestions.length > 0 || validRecent.length > 0;
+    discoveryStrip.classList.toggle('hidden', !anyDiscovery);
+  }
+
+  function createBentoTile(
+    label: string,
+    count: number,
+    isActive: boolean,
+    onClick: () => void,
+  ): HTMLButtonElement {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = isActive ? 'bento-tile active' : 'bento-tile';
+    let cls = 'bento-tile';
+    if (isActive) cls += ' active';
+    else if (count === 0) cls += ' zero-matches';
+    btn.className = cls;
     btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
 
     const labelEl = document.createElement('span');
@@ -276,18 +713,19 @@ function initApp(): void {
     if (!kindChips) return;
     kindChips.textContent = '';
 
+    const contextual = computeContextualKindCounts(catalogIndex, filter);
+
     kindChips.appendChild(
-      createBentoTile('Tất cả', catalogIndex.items.length, filter.kind === '', () => {
+      createBentoTile('Tất cả', contextual.total, filter.kind === '', () => {
         filter.kind = '';
         applyFilters();
       }),
     );
 
     for (const kind of FILE_KINDS) {
-      const count = catalogIndex.kindCounts[kind];
-      if (count <= 0) continue; // Hide kind tile with 0 files
+      if (catalogIndex.kindCounts[kind] <= 0) continue;
       kindChips.appendChild(
-        createBentoTile(KIND_LABELS[kind], count, filter.kind === kind, () => {
+        createBentoTile(KIND_LABELS[kind], contextual.byKind[kind], filter.kind === kind, () => {
           filter.kind = filter.kind === kind ? '' : kind;
           applyFilters();
         }),
@@ -295,26 +733,13 @@ function initApp(): void {
     }
   }
 
-  function renderTagOptions(): void {
-    if (!tagSelect) return;
-    tagSelect.textContent = '';
-
-    const defaultOpt = document.createElement('option');
-    defaultOpt.value = '';
-    defaultOpt.textContent = 'Tất cả tag';
-    tagSelect.appendChild(defaultOpt);
-
-    const topTags = collectTopTags(catalogIndex.items, 100);
-    for (const t of topTags) {
-      const opt = document.createElement('option');
-      opt.value = t.label;
-      opt.textContent = `${t.label} (${t.count})`;
-      tagSelect.appendChild(opt);
-    }
-    tagSelect.value = filter.tag;
-  }
-
   function renderActiveBadges(): void {
+    if (activeTagLabel) {
+      activeTagLabel.textContent = filter.tag || 'Tất cả';
+    }
+    if (sortSelect) {
+      sortSelect.value = filter.sort ?? 'default';
+    }
     if (!activeBadges) return;
     activeBadges.textContent = '';
 
@@ -325,7 +750,6 @@ function initApp(): void {
       badge.textContent = `Tag: ${filter.tag} ×`;
       badge.addEventListener('click', () => {
         filter.tag = '';
-        if (tagSelect) tagSelect.value = '';
         applyFilters();
       });
       activeBadges.appendChild(badge);
@@ -413,10 +837,8 @@ function initApp(): void {
       btn.type = 'button';
       btn.className = 'folder-btn';
 
-      const iconSpan = document.createElement('span');
+      const iconSpan = createSvgIcon('folder', document);
       iconSpan.className = 'folder-icon';
-      iconSpan.setAttribute('aria-hidden', 'true');
-      iconSpan.innerHTML = FOLDER_SVG;
       btn.appendChild(iconSpan);
 
       const nameSpan = document.createElement('span');
@@ -437,12 +859,71 @@ function initApp(): void {
     }
   }
 
-  function handleTagClick(tag: string): void {
-    filter.tag = tag;
-    if (tagSelect) {
-      tagSelect.value = tag;
+  function openImageLightbox(targetItem: IndexedItem, opener: HTMLElement): void {
+    lightboxImages = filteredItems.filter((it) => it.kind === 'image');
+    const foundIdx = lightboxImages.findIndex((it) => it.id === targetItem.id);
+    if (foundIdx < 0) {
+      lightboxImages = [targetItem];
+      lightboxIdx = 0;
+    } else {
+      lightboxIdx = foundIdx;
     }
-    applyFilters();
+    updateLightboxSlide();
+    openModal(lightboxModal, opener, closeLightboxBtn ?? undefined);
+  }
+
+  function updateLightboxSlide(): void {
+    const item = lightboxImages[lightboxIdx];
+    if (!item) return;
+    const urls = buildDriveUrls(item.id);
+    if (lightboxTitle) lightboxTitle.textContent = item.name;
+    if (lightboxFolder) lightboxFolder.textContent = item.folder || 'Kho CTN';
+    if (lightboxImg) {
+      lightboxImg.setAttribute('src', urls.previewLargeUrl);
+      lightboxImg.setAttribute('alt', item.name);
+    }
+    if (lightboxDriveLink) {
+      lightboxDriveLink.setAttribute('href', urls.viewUrl);
+    }
+    if (lightboxDownloadLink) {
+      lightboxDownloadLink.setAttribute('href', urls.downloadUrl);
+    }
+    const multi = lightboxImages.length > 1;
+    prevImgBtn?.classList.toggle('hidden', !multi);
+    nextImgBtn?.classList.toggle('hidden', !multi);
+  }
+
+  function createRowElement(item: IndexedItem): HTMLElement {
+    return renderResultRow(item, {
+      queryTokens: currentQueryTokens,
+      isSaved: savedIdSet.has(item.id),
+      onTagClick: (tag) => {
+        filter.tag = tag;
+        applyFilters();
+      },
+      onFolderClick: (folder) => {
+        filter.folder = folder;
+        foldersOpen = true;
+        applyFilters();
+      },
+      onOpenItem: recordRecentOpen,
+      onPreviewImage: openImageLightbox,
+      onToggleSave: toggleSavedItem,
+    });
+  }
+
+  function rerenderVisibleRows(): void {
+    if (!resultsList || filteredItems.length === 0) return;
+    const count = Math.min(renderedCount, filteredItems.length);
+    resultsList.textContent = '';
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < count; i++) {
+      const item = filteredItems[i];
+      if (item) {
+        frag.appendChild(createRowElement(item));
+      }
+    }
+    resultsList.appendChild(frag);
   }
 
   function appendMoreResults(): void {
@@ -452,7 +933,7 @@ function initApp(): void {
     for (let i = renderedCount; i < nextEnd; i++) {
       const item = filteredItems[i];
       if (item) {
-        frag.appendChild(renderResultCard(item, handleTagClick));
+        frag.appendChild(createRowElement(item));
       }
     }
     resultsList.appendChild(frag);
@@ -469,7 +950,9 @@ function initApp(): void {
     if (clearSearchBtn) {
       clearSearchBtn.classList.toggle('visible', filter.query.length > 0);
     }
+    currentQueryTokens = parseQuery(filter.query);
     syncUrlHash();
+    renderDiscoveryStrip();
     renderKindChips();
     renderActiveBadges();
     renderFolders();
@@ -501,9 +984,113 @@ function initApp(): void {
     filter.kind = '';
     filter.tag = '';
     filter.folder = '';
+    filter.sort = 'default';
     if (searchInput) searchInput.value = '';
-    if (tagSelect) tagSelect.value = '';
+    if (sortSelect) sortSelect.value = 'default';
     applyFilters();
+  }
+
+  function renderTagModalOptions(tagQuery: string): void {
+    if (!tagModalList) return;
+    tagModalList.textContent = '';
+
+    const activeKey = filter.tag ? normalize(filter.tag) : '';
+
+    if (!tagQuery.trim()) {
+      const allBtn = document.createElement('button');
+      allBtn.type = 'button';
+      allBtn.className = activeKey ? 'tag-option-btn' : 'tag-option-btn active';
+      allBtn.textContent = 'Tất cả tag';
+      allBtn.addEventListener('click', () => {
+        filter.tag = '';
+        closeActiveModal();
+        applyFilters();
+      });
+      tagModalList.appendChild(allBtn);
+    }
+
+    const matches = filterTagList(allTags, tagQuery);
+    if (matches.length === 0) {
+      const empty = document.createElement('span');
+      empty.className = 'folder-count';
+      empty.textContent = 'Không có tag khớp từ khóa.';
+      tagModalList.appendChild(empty);
+      return;
+    }
+
+    for (const t of matches) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      let cls = t.isManual ? 'tag-option-btn manual' : 'tag-option-btn';
+      if (activeKey && activeKey === t.key) {
+        cls += ' active';
+      }
+      btn.className = cls;
+      btn.textContent = `${t.label} (${t.count})`;
+      btn.addEventListener('click', () => {
+        filter.tag = t.label;
+        closeActiveModal();
+        applyFilters();
+      });
+      tagModalList.appendChild(btn);
+    }
+  }
+
+  function renderSavedModalList(): void {
+    if (!savedList) return;
+    savedList.textContent = '';
+
+    const savedItems: IndexedItem[] = [];
+    for (const id of savedIds) {
+      const found = itemsById.get(id);
+      if (found) savedItems.push(found);
+    }
+
+    if (savedItems.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'modal-subtitle';
+      empty.textContent =
+        'Chưa có tài liệu nào. Hãy bấm biểu tượng đánh dấu ở bên phải mỗi dòng để gom vào giỏ.';
+      savedList.appendChild(empty);
+      return;
+    }
+
+    savedItems.forEach((item, idx) => {
+      const urls = buildDriveUrls(item.id);
+      const row = document.createElement('div');
+      row.className = 'saved-row';
+
+      const info = document.createElement('div');
+      info.className = 'saved-row-info';
+
+      const link = document.createElement('a');
+      link.className = 'saved-row-title';
+      link.setAttribute('href', urls.viewUrl);
+      link.setAttribute('target', '_blank');
+      link.setAttribute('rel', 'noopener');
+      link.textContent = `${idx + 1}. ${item.name}`;
+      info.appendChild(link);
+
+      if (item.folder) {
+        const folderEl = document.createElement('div');
+        folderEl.className = 'saved-row-folder';
+        folderEl.textContent = item.folder;
+        info.appendChild(folderEl);
+      }
+      row.appendChild(info);
+
+      const rmBtn = document.createElement('button');
+      rmBtn.type = 'button';
+      rmBtn.className = 'saved-remove-btn';
+      rmBtn.textContent = 'Bỏ';
+      rmBtn.addEventListener('click', () => {
+        toggleSavedItem(item);
+        renderSavedModalList();
+      });
+      row.appendChild(rmBtn);
+
+      savedList.appendChild(row);
+    });
   }
 
   function showLoading(): void {
@@ -533,12 +1120,18 @@ function initApp(): void {
         const payload = JSON.parse(rawJson) as CatalogPayload;
         const rows = Array.isArray(payload?.rows) ? payload.rows : [];
         catalogIndex = buildClientIndex(rows);
+        itemsById = new Map<string, IndexedItem>();
+        for (const item of catalogIndex.items) {
+          itemsById.set(item.id, item);
+        }
+        allTags = collectTopTags(catalogIndex.items, 150);
+
         loadingBox?.classList.add('hidden');
         errorBox?.classList.add('hidden');
         if (footerText && payload?.updatedAt) {
           footerText.textContent = `Danh mục cập nhật lúc ${payload.updatedAt}`;
         }
-        renderTagOptions();
+        syncSavedButtonUi();
         applyFilters();
       } catch {
         showError();
@@ -559,7 +1152,7 @@ function initApp(): void {
     }
   }
 
-  // Event listeners
+  /* Wire UI Controls */
   searchInput.addEventListener('input', () => {
     filter.query = searchInput.value;
     if (debounceTimer !== undefined) {
@@ -577,8 +1170,9 @@ function initApp(): void {
     applyFilters();
   });
 
-  tagSelect?.addEventListener('change', () => {
-    filter.tag = tagSelect.value;
+  sortSelect?.addEventListener('change', () => {
+    const val = sortSelect.value;
+    filter.sort = (SORT_MODES as readonly string[]).includes(val) ? (val as SortMode) : 'default';
     applyFilters();
   });
 
@@ -587,19 +1181,159 @@ function initApp(): void {
     renderFolders();
   });
 
+  shareFilterBtn?.addEventListener('click', () => {
+    const hash = encodeFilterHash(filter);
+    const shareValue = hash
+      ? `${window.location.href.split('#')[0]}#${hash}`
+      : window.location.href;
+    copyTextSafe(shareValue, (ok) => {
+      showToast(ok ? 'Đã sao chép liên kết bộ lọc' : 'Không thể tự sao chép trên trình duyệt này');
+    });
+  });
+
+  openTagModalBtn?.addEventListener('click', () => {
+    if (tagSearchInput) tagSearchInput.value = '';
+    renderTagModalOptions('');
+    openModal(tagModal, openTagModalBtn, tagSearchInput);
+  });
+
+  closeTagModalBtn?.addEventListener('click', closeActiveModal);
+  tagSearchInput?.addEventListener('input', () => {
+    renderTagModalOptions(tagSearchInput.value);
+  });
+
+  savedDrawerBtn?.addEventListener('click', () => {
+    renderSavedModalList();
+    openModal(savedModal, savedDrawerBtn, closeSavedModalBtn ?? undefined);
+  });
+
+  closeSavedModalBtn?.addEventListener('click', closeActiveModal);
+  clearSavedBtn?.addEventListener('click', () => {
+    savedIds = [];
+    savedIdSet.clear();
+    writeStoredIdList(SAVED_STORAGE_KEY, []);
+    syncSavedButtonUi();
+    renderSavedModalList();
+    rerenderVisibleRows();
+  });
+
+  copySavedBtn?.addEventListener('click', () => {
+    const savedItems: IndexedItem[] = [];
+    for (const id of savedIds) {
+      const found = itemsById.get(id);
+      if (found) savedItems.push(found);
+    }
+    if (savedItems.length === 0) {
+      showToast('Giỏ đang trống, hãy lưu ít nhất 1 mục trước');
+      return;
+    }
+    const text = formatSavedItemsForShare(savedItems);
+    copyTextSafe(text, (ok) => {
+      closeActiveModal();
+      showToast(
+        ok
+          ? `Đã chép danh sách ${savedItems.length} mục — dán ngay vào Zalo!`
+          : 'Không thể sao chép tự động trên trình duyệt này',
+      );
+    });
+  });
+
+  closeLightboxBtn?.addEventListener('click', closeActiveModal);
+  prevImgBtn?.addEventListener('click', () => {
+    if (lightboxImages.length <= 1) return;
+    lightboxIdx = (lightboxIdx - 1 + lightboxImages.length) % lightboxImages.length;
+    updateLightboxSlide();
+  });
+  nextImgBtn?.addEventListener('click', () => {
+    if (lightboxImages.length <= 1) return;
+    lightboxIdx = (lightboxIdx + 1) % lightboxImages.length;
+    updateLightboxSlide();
+  });
+
+  /* Scrim click to close modals */
+  for (const backdrop of [tagModal, savedModal, lightboxModal]) {
+    backdrop?.addEventListener('click', (e) => {
+      if (e.target === backdrop) {
+        closeActiveModal();
+      }
+    });
+  }
+
+  /* Modal focus trap + Escape + Lightbox arrows */
+  document.addEventListener('keydown', (e) => {
+    if (!activeModal) return;
+
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeActiveModal();
+      return;
+    }
+
+    if (activeModal === lightboxModal && lightboxImages.length > 1) {
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        lightboxIdx = (lightboxIdx - 1 + lightboxImages.length) % lightboxImages.length;
+        updateLightboxSlide();
+        return;
+      }
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        lightboxIdx = (lightboxIdx + 1) % lightboxImages.length;
+        updateLightboxSlide();
+        return;
+      }
+    }
+
+    if (e.key === 'Tab') {
+      const focusables = getFocusableElements(activeModal);
+      if (focusables.length === 0) return;
+      const first = focusables[0]!;
+      const last = focusables[focusables.length - 1]!;
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+  });
+
+  /* Collapsible sticky header + Back to top */
+  window.addEventListener(
+    'scroll',
+    () => {
+      const y = window.scrollY || document.documentElement.scrollTop || 0;
+      appHeader?.classList.toggle('is-compact', y > 96);
+      backToTopBtn?.classList.toggle('hidden', y < 260);
+    },
+    { passive: true },
+  );
+
+  backToTopBtn?.addEventListener('click', () => {
+    const prefersReduced =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: prefersReduced ? 'auto' : 'smooth' });
+  });
+
   resetAllBtn?.addEventListener('click', resetAllFilters);
   emptyResetBtn?.addEventListener('click', resetAllFilters);
   retryBtn?.addEventListener('click', loadCatalog);
   loadMoreBtn?.addEventListener('click', appendMoreResults);
 
-  // Restore initial filter state from Apps Script iframe URL hash before loading
+  syncSavedButtonUi();
+
+  /* Restore initial filter state from Apps Script iframe URL hash before loading */
   const startWithHash = (hash: string) => {
     const initial = decodeFilterHash(hash);
     filter.query = initial.query;
     filter.kind = initial.kind;
     filter.tag = initial.tag;
     filter.folder = initial.folder;
+    filter.sort = initial.sort ?? 'default';
     searchInput.value = filter.query;
+    if (sortSelect) sortSelect.value = filter.sort;
     if (filter.folder) {
       foldersOpen = true;
     }

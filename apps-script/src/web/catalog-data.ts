@@ -1,13 +1,13 @@
 import { FILE_KINDS, type FileKind } from '../../../src/shared/files';
 import { ITEM_STATUS, fromSheetText } from '../sheet/schema';
 
-export const CATALOG_PAYLOAD_VERSION = 1;
+export const CATALOG_PAYLOAD_VERSION = 2;
 export const DEFAULT_CACHE_CHUNK_BYTES = 90_000;
 export const DRIVE_ID_RE = /^[A-Za-z0-9_-]+$/;
 
 /**
  * Compact tuple transmitted to the web client:
- * [id, name, kind, folder, autoTags, manualTags, sizeMB]
+ * [id, name, kind, folder, autoTags, manualTags, sizeMB, modifiedTime?]
  */
 export type CatalogTuple = [
   id: string,
@@ -17,6 +17,7 @@ export type CatalogTuple = [
   autoTags: string,
   manualTags: string,
   sizeMB: number | '',
+  modifiedTime?: string,
 ];
 
 export interface CatalogPayload {
@@ -50,7 +51,7 @@ function parseSizeMB(raw: unknown): number | '' {
 }
 
 /**
- * Extracts active ("Đang có") rows from the Catalog sheet into compact 7-field tuples.
+ * Extracts active ("Đang có") rows from the Catalog sheet into compact tuples.
  * Skips deleted rows and rows with missing/invalid Drive IDs.
  */
 export function extractActiveCatalogRows(
@@ -65,6 +66,7 @@ export function extractActiveCatalogRows(
   const idxAutoTags = trimmedHeaders.indexOf('Tag tự động');
   const idxManualTags = trimmedHeaders.indexOf('Tag thêm');
   const idxSize = trimmedHeaders.indexOf('Kích thước (MB)');
+  const idxModified = trimmedHeaders.indexOf('Sửa lần cuối');
   const idxStatus = trimmedHeaders.indexOf('Trạng thái');
 
   if (idxId < 0 || idxName < 0) {
@@ -87,6 +89,8 @@ export function extractActiveCatalogRows(
       continue;
     }
 
+    const modifiedTime = idxModified >= 0 ? fromSheetText(row[idxModified]).trim() : '';
+
     tuples.push([
       id,
       name,
@@ -95,6 +99,7 @@ export function extractActiveCatalogRows(
       idxAutoTags >= 0 ? fromSheetText(row[idxAutoTags]).trim() : '',
       idxManualTags >= 0 ? fromSheetText(row[idxManualTags]).trim() : '',
       idxSize >= 0 ? parseSizeMB(row[idxSize]) : '',
+      modifiedTime,
     ]);
   }
 
@@ -188,9 +193,9 @@ export function joinUtf8Chunks(chunks: readonly string[]): string {
 }
 
 export function buildCacheMetaKey(version: string): string {
-  return `catalog:${version}:meta`;
+  return `catalog:p${CATALOG_PAYLOAD_VERSION}:${version}:meta`;
 }
 
 export function buildCacheChunkKey(version: string, index: number): string {
-  return `catalog:${version}:${index}`;
+  return `catalog:p${CATALOG_PAYLOAD_VERSION}:${version}:${index}`;
 }
