@@ -247,7 +247,7 @@ export function buildOverviewMatrix(input: OverviewInput): {
 
   rows.push(padOverviewRow(['']));
   pushSection(
-    '3. FILE CẦN LƯU Ý (.ZIP, THỰC THI, 0 BYTE)',
+    '3. FILE CẦN LƯU Ý (FILE NÉN .ZIP/.RAR/.7Z, THỰC THI, 0 BYTE)',
     'Tên file',
     'Thư mục',
     'Kích thước (MB)',
@@ -255,7 +255,10 @@ export function buildOverviewMatrix(input: OverviewInput): {
   );
   if (input.hygieneIssues.length === 0) {
     rows.push(
-      padOverviewRow(['Tốt', 'Không phát hiện file .zip, file thực thi hay file 0 byte nào.']),
+      padOverviewRow([
+        'Tốt',
+        'Không phát hiện file nén (.zip/.rar/.7z), file thực thi hay file 0 byte nào.',
+      ]),
     );
   } else {
     const shown = input.hygieneIssues.slice(0, MAX_HYGIENE_ROWS);
