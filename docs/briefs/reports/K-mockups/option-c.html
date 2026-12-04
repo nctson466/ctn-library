@@ -1,0 +1,499 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=375, initial-scale=1" />
+    <title>Phương án C – Thiền viện Xanh trầm & Vàng đồng</title>
+    <style>
+      :root {
+        --bg: #f3f5f3;
+        --surface: #ffffff;
+        --surface-muted: #e9eeeb;
+        --border: #d5dfda;
+        --text: #131c18;
+        --muted: #495751;
+        --hero-from: #133d31;
+        --hero-to: #1b5342;
+        --gold: #d4b062;
+        --accent: #18513f;
+        --accent-soft: #e6f2ed;
+        --manual-bg: #fcf2dc;
+        --manual-text: #7a4b0b;
+        --radius-sm: 10px;
+        --radius-md: 14px;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        max-width: 375px;
+        overflow-x: hidden;
+        background: var(--bg);
+        color: var(--text);
+        font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
+        font-size: 16px;
+        line-height: 1.5;
+      }
+      .hero {
+        position: relative;
+        background: linear-gradient(155deg, var(--hero-from) 0%, var(--hero-to) 100%);
+        color: #ffffff;
+        padding: 18px 16px 38px;
+        overflow: hidden;
+      }
+      .hero-ornament {
+        position: absolute;
+        right: -18px;
+        top: -12px;
+        width: 132px;
+        height: 132px;
+        opacity: 0.09;
+        color: var(--gold);
+        pointer-events: none;
+      }
+      .hero-top {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .lotus-badge {
+        width: 34px;
+        height: 34px;
+        border-radius: 10px;
+        background: rgba(212, 176, 98, 0.18);
+        border: 1px solid rgba(212, 176, 98, 0.45);
+        color: #f3dc9e;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .brand-kicker {
+        font-size: 0.72rem;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #d7e6df;
+        margin: 0 0 1px;
+      }
+      .brand-title {
+        margin: 0;
+        font-size: 1.12rem;
+        font-weight: 700;
+        color: #ffffff;
+        letter-spacing: -0.01em;
+      }
+      .count-pill {
+        font-size: 0.82rem;
+        font-weight: 600;
+        color: #f7e6b7;
+        background: rgba(255, 255, 255, 0.12);
+        border: 1px solid rgba(212, 176, 98, 0.35);
+        padding: 4px 10px;
+        border-radius: 999px;
+        white-space: nowrap;
+      }
+      .floating-search {
+        margin: -24px 14px 12px;
+        position: relative;
+        z-index: 5;
+        background: var(--surface);
+        border-radius: 14px;
+        padding: 6px;
+        box-shadow: 0 8px 22px rgba(19, 61, 49, 0.12);
+        border: 1px solid var(--border);
+      }
+      .search-box {
+        position: relative;
+        display: flex;
+        align-items: center;
+      }
+      .search-icon {
+        position: absolute;
+        left: 12px;
+        color: var(--accent);
+        width: 19px;
+        height: 19px;
+      }
+      .search-input {
+        width: 100%;
+        min-height: 44px;
+        padding: 8px 42px 8px 38px;
+        border: none;
+        border-radius: 10px;
+        background: transparent;
+        color: var(--text);
+        font-size: 16px;
+        outline: none;
+      }
+      .clear-btn {
+        position: absolute;
+        right: 2px;
+        width: 38px;
+        height: 38px;
+        border: none;
+        border-radius: 8px;
+        background: var(--surface-muted);
+        color: var(--muted);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .main {
+        padding: 0 14px 24px;
+      }
+      .chips {
+        display: flex;
+        gap: 8px;
+        overflow-x: auto;
+        padding-bottom: 4px;
+        margin-bottom: 10px;
+        scrollbar-width: none;
+      }
+      .chips::-webkit-scrollbar {
+        display: none;
+      }
+      .chip {
+        flex: 0 0 auto;
+        min-height: 38px;
+        padding: 0 14px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--text);
+        font-size: 0.9rem;
+        font-weight: 500;
+        display: inline-flex;
+        align-items: center;
+      }
+      .chip.active {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #ffffff;
+        font-weight: 600;
+      }
+      .sub-row {
+        display: flex;
+        gap: 8px;
+        margin-bottom: 12px;
+      }
+      .select-box {
+        flex: 1;
+        min-height: 44px;
+        padding: 0 12px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--text);
+        font-size: 0.94rem;
+      }
+      .folder-toggle {
+        min-height: 44px;
+        padding: 0 12px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--accent);
+        font-size: 0.92rem;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .cards {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-left: 4px solid var(--accent);
+        border-radius: var(--radius-md);
+        padding: 12px;
+        box-shadow: 0 2px 6px rgba(19, 61, 49, 0.04);
+      }
+      .card.kind-audio {
+        border-left-color: #9a5b13;
+      }
+      .card.kind-pdf {
+        border-left-color: #9e2a4b;
+      }
+      .card.kind-video {
+        border-left-color: #a63429;
+      }
+      .card-top {
+        display: flex;
+        gap: 12px;
+        align-items: flex-start;
+      }
+      .thumb {
+        width: 50px;
+        height: 50px;
+        flex: 0 0 50px;
+        border-radius: 12px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .thumb.audio {
+        background: #f6ead6;
+        color: #7a4212;
+      }
+      .thumb.pdf {
+        background: #f5e5ea;
+        color: #8b1e3f;
+      }
+      .thumb.video {
+        background: #f7e6e4;
+        color: #8e2b22;
+      }
+      .card-info {
+        flex: 1;
+        min-width: 0;
+      }
+      .card-title {
+        margin: 0 0 4px;
+        font-size: 1rem;
+        font-weight: 700;
+        color: var(--text);
+        line-height: 1.35;
+      }
+      .card-meta {
+        font-size: 0.86rem;
+        color: var(--muted);
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
+      }
+      .kind-badge {
+        font-size: 0.76rem;
+        font-weight: 700;
+        padding: 2px 8px;
+        border-radius: 6px;
+      }
+      .kind-badge.audio {
+        background: #f6ead6;
+        color: #7a4212;
+      }
+      .kind-badge.pdf {
+        background: #f5e5ea;
+        color: #8b1e3f;
+      }
+      .kind-badge.video {
+        background: #f7e6e4;
+        color: #8e2b22;
+      }
+      .tags {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin: 10px 0 12px;
+      }
+      .tag {
+        padding: 3px 10px;
+        border-radius: 999px;
+        font-size: 0.82rem;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-weight: 500;
+      }
+      .tag.manual {
+        background: var(--manual-bg);
+        color: var(--manual-text);
+      }
+      .actions {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+      .btn {
+        min-height: 44px;
+        border-radius: var(--radius-sm);
+        font-size: 0.94rem;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        text-decoration: none;
+      }
+      .btn-primary {
+        background: var(--accent);
+        color: #ffffff;
+      }
+      .btn-secondary {
+        background: var(--surface);
+        color: var(--text);
+        border: 1.5px solid var(--border);
+      }
+      .large-note {
+        margin: 8px 0 0;
+        font-size: 0.82rem;
+        color: var(--muted);
+      }
+      .footer {
+        margin-top: 16px;
+        text-align: center;
+        font-size: 0.84rem;
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <header class="hero">
+      <svg class="hero-ornament" viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M60 12 C42 36 42 64 60 92 C78 64 78 36 60 12 Z" />
+        <path d="M60 92 C34 80 18 58 22 34 C40 44 52 62 60 92 Z" />
+        <path d="M60 92 C86 80 102 58 98 34 C80 44 68 62 60 92 Z" />
+        <path d="M18 96 Q60 112 102 96" />
+      </svg>
+      <div class="hero-top">
+        <div class="brand">
+          <span class="lotus-badge" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M12 3c-2.5 3.5-4 6.5-4 9.5a4 4 0 0 0 8 0C16 9.5 14.5 6.5 12 3z" />
+              <path d="M4.5 12.5c0 4 3.2 6.5 7.5 6.5s7.5-2.5 7.5-6.5c-2.4 0-4.4 1.1-5.8 2.6" />
+            </svg>
+          </span>
+          <div>
+            <p class="brand-kicker">Đạo tràng Phật giáo CTN</p>
+            <h1 class="brand-title">Kho tài nguyên</h1>
+          </div>
+        </div>
+        <span class="count-pill">186 mục</span>
+      </div>
+    </header>
+
+    <div class="floating-search">
+      <div class="search-box">
+        <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="11" cy="11" r="7" />
+          <line x1="20" y1="20" x2="16.2" y2="16.2" />
+        </svg>
+        <input class="search-input" type="text" value="rung chuong" aria-label="Tìm kiếm tài nguyên" />
+        <button class="clear-btn" type="button" aria-label="Xóa từ khóa">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <main class="main">
+      <div class="chips">
+        <span class="chip active">Tất cả (186)</span>
+        <span class="chip">Nhạc (94)</span>
+        <span class="chip">Video (32)</span>
+        <span class="chip">PDF (28)</span>
+        <span class="chip">Ảnh (20)</span>
+      </div>
+      <div class="sub-row">
+        <select class="select-box" aria-label="Lọc theo tag">
+          <option>Tất cả tag</option>
+        </select>
+        <button class="folder-toggle" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+          </svg>
+          Thư mục
+        </button>
+      </div>
+
+      <div class="cards">
+        <article class="card kind-audio">
+          <div class="card-top">
+            <div class="thumb audio">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M9 18V5l12-2v13" />
+                <circle cx="6" cy="18" r="3" />
+                <circle cx="18" cy="16" r="3" />
+              </svg>
+            </div>
+            <div class="card-info">
+              <h2 class="card-title">01. Rung Chuông Chùa 2026.mp3</h2>
+              <div class="card-meta">
+                <span class="kind-badge audio">Nhạc</span>
+                <span>5,4 MB · 02. Nhạc SP - CTN/RUNG CHUÔNG CHÙA</span>
+              </div>
+            </div>
+          </div>
+          <div class="tags">
+            <span class="tag">Nhạc SP - CTN</span>
+            <span class="tag">RUNG CHUÔNG CHÙA</span>
+            <span class="tag manual">Phật Đản</span>
+          </div>
+          <div class="actions">
+            <a class="btn btn-primary" href="#">Mở</a>
+            <a class="btn btn-secondary" href="#">Tải về</a>
+          </div>
+        </article>
+
+        <article class="card kind-pdf">
+          <div class="card-top">
+            <div class="thumb pdf">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+                <line x1="8" y1="13" x2="16" y2="13" />
+                <line x1="8" y1="17" x2="16" y2="17" />
+              </svg>
+            </div>
+            <div class="card-info">
+              <h2 class="card-title">Nương Chiều – Bản Sheet Nhạc.pdf</h2>
+              <div class="card-meta">
+                <span class="kind-badge pdf">PDF</span>
+                <span>1,3 MB · 00. Common/Nhạc Chờ/NHẠC HÒA TẤU</span>
+              </div>
+            </div>
+          </div>
+          <div class="tags">
+            <span class="tag">Common</span>
+            <span class="tag">NHẠC HÒA TẤU</span>
+          </div>
+          <div class="actions">
+            <a class="btn btn-primary" href="#">Mở</a>
+            <a class="btn btn-secondary" href="#">Tải về</a>
+          </div>
+        </article>
+
+        <article class="card kind-video">
+          <div class="card-top">
+            <div class="thumb video">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="2" y="5" width="15" height="14" rx="2" />
+                <polygon points="23 7 17 12 23 17 23 7" />
+              </svg>
+            </div>
+            <div class="card-info">
+              <h2 class="card-title">Đêm Tri Ân Cha Mẹ – Full HD.mp4</h2>
+              <div class="card-meta">
+                <span class="kind-badge video">Video</span>
+                <span>145,2 MB · 00. Common/ĐÊM TRI ÂN</span>
+              </div>
+            </div>
+          </div>
+          <div class="tags">
+            <span class="tag">Common</span>
+            <span class="tag">ĐÊM TRI ÂN</span>
+          </div>
+          <div class="actions">
+            <a class="btn btn-primary" href="#">Mở</a>
+            <a class="btn btn-secondary" href="#">Tải về</a>
+          </div>
+          <p class="large-note">File lớn: Google sẽ hỏi xác nhận trước khi tải.</p>
+        </article>
+      </div>
+
+      <footer class="footer">Danh mục cập nhật lúc 2026-12-03 16:00</footer>
+    </main>
+  </body>
+</html>

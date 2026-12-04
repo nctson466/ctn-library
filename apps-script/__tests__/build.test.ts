@@ -152,6 +152,10 @@ describe('apps-script build', () => {
     expect(cards[0]?.querySelector('.card-title')?.textContent).toBe('01. Rung Chuông Chùa.mp3');
     const openLink = cards[0]?.querySelector('a.btn-primary');
     expect(openLink?.getAttribute('href')).toBe('https://drive.google.com/file/d/file123/view');
-    expect(doc.getElementById('footerText')?.textContent).toBe('Cập nhật lúc 2026-12-03 16:00');
+    expect(doc.getElementById('footerText')?.textContent).toBe(
+      'Danh mục cập nhật lúc 2026-12-03 16:00',
+    );
+    // Search input uses type="text" so browser does not render a duplicate native clear button
+    expect(doc.getElementById('searchInput')?.getAttribute('type')).toBe('text');
   });
 });
