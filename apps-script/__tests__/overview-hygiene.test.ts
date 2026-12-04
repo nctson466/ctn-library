@@ -24,11 +24,13 @@ function makeFile(overrides: Partial<ScannedFile> = {}): ScannedFile {
 }
 
 describe('hygiene gatekeeper & overview dashboard', () => {
-  it('flags .zip, executables, and uploaded 0-byte binary files while ignoring Google Docs', () => {
+  it('flags .zip, .rar, .7z, executables, and uploaded 0-byte binary files while ignoring Google Docs', () => {
     const files: ScannedFile[] = [
       makeFile({ id: 'ok1', name: 'Chuong.mp3', kind: 'audio' }),
       makeFile({ id: 'gdoc1', name: 'Biên bản họp', kind: 'doc', sizeBytes: 0, md5: '' }),
       makeFile({ id: 'zip1', name: 'Anh-Khoa-He.ZIP', kind: 'other' }),
+      makeFile({ id: 'rar1', name: 'Bo-Suu-Tap-2024.RAR', kind: 'other' }),
+      makeFile({ id: '7z1', name: 'Tu-Lieu-Goc.7z', kind: 'other' }),
       makeFile({ id: 'exe1', name: 'setup.exe', kind: 'other' }),
       makeFile({
         id: 'zero1',
@@ -39,11 +41,12 @@ describe('hygiene gatekeeper & overview dashboard', () => {
       }),
     ];
 
-    const report = detectHygieneIssues(files, new Set(['zip1', 'exe1']));
-    expect(report.allIssues).toHaveLength(3);
-    expect(report.newIssues).toHaveLength(2);
-    expect(report.counts).toEqual({ zip: 1, executable: 1, zeroByte: 1 });
+    const report = detectHygieneIssues(files, new Set(['zip1', 'rar1', 'exe1']));
+    expect(report.allIssues).toHaveLength(5);
+    expect(report.newIssues).toHaveLength(3);
+    expect(report.counts).toEqual({ zip: 1, rar7z: 2, executable: 1, zeroByte: 1 });
     expect(report.warningSummary).toContain('1 file .zip');
+    expect(report.warningSummary).toContain('1 file .rar/.7z');
     expect(report.warningSummary).toContain('1 file thực thi');
     expect(report.warningSummary).not.toContain('0 byte'); // zero1 was not newly added
   });
