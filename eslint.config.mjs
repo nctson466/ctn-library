@@ -9,7 +9,7 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    files: ['apps-script/*.mjs', '*.mjs'],
+    files: ['apps-script/*.mjs', 'tools/**/*.mjs', '*.mjs'],
     languageOptions: {
       globals: {
         console: 'readonly',

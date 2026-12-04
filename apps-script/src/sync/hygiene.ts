@@ -1,6 +1,6 @@
 import type { ScannedFile } from './types';
 
-export type HygieneIssueKind = 'zip' | 'executable' | 'zeroByte';
+export type HygieneIssueKind = 'zip' | 'rar7z' | 'executable' | 'zeroByte';
 
 export interface HygieneIssue {
   kind: HygieneIssueKind;
@@ -16,6 +16,8 @@ export interface HygieneReport {
   newCounts: Record<HygieneIssueKind, number>;
   warningSummary: string;
 }
+
+const OTHER_ARCHIVE_EXTENSIONS = new Set(['rar', '7z']);
 
 const EXECUTABLE_EXTENSIONS = new Set([
   'exe',
@@ -47,6 +49,9 @@ export function classifyHygieneIssue(
   if (ext === 'zip') {
     return { kind: 'zip', label: 'File nén .zip (chưa giải nén)' };
   }
+  if (OTHER_ARCHIVE_EXTENSIONS.has(ext)) {
+    return { kind: 'rar7z', label: `File nén .${ext} (chưa giải nén)` };
+  }
   if (EXECUTABLE_EXTENSIONS.has(ext)) {
     return { kind: 'executable', label: `File thực thi (.${ext})` };
   }
@@ -58,7 +63,7 @@ export function classifyHygieneIssue(
 }
 
 /**
- * Inspects active Drive files for newly uploaded .zip archives, executables, and 0-byte files.
+ * Inspects active Drive files for newly uploaded .zip/.rar/.7z archives, executables, and 0-byte files.
  * Read-only gatekeeper: produces warnings for Nhật ký and rows for tab Tổng quan.
  */
 export function detectHygieneIssues(
@@ -67,8 +72,18 @@ export function detectHygieneIssues(
 ): HygieneReport {
   const allIssues: HygieneIssue[] = [];
   const newIssues: HygieneIssue[] = [];
-  const counts: Record<HygieneIssueKind, number> = { zip: 0, executable: 0, zeroByte: 0 };
-  const newCounts: Record<HygieneIssueKind, number> = { zip: 0, executable: 0, zeroByte: 0 };
+  const counts: Record<HygieneIssueKind, number> = {
+    zip: 0,
+    rar7z: 0,
+    executable: 0,
+    zeroByte: 0,
+  };
+  const newCounts: Record<HygieneIssueKind, number> = {
+    zip: 0,
+    rar7z: 0,
+    executable: 0,
+    zeroByte: 0,
+  };
 
   for (const file of files) {
     const hit = classifyHygieneIssue(file);
@@ -92,6 +107,7 @@ export function detectHygieneIssues(
 
   const parts: string[] = [];
   if (newCounts.zip > 0) parts.push(`${newCounts.zip} file .zip`);
+  if (newCounts.rar7z > 0) parts.push(`${newCounts.rar7z} file .rar/.7z`);
   if (newCounts.executable > 0) parts.push(`${newCounts.executable} file thực thi`);
   if (newCounts.zeroByte > 0) parts.push(`${newCounts.zeroByte} file 0 byte`);
 

@@ -2,7 +2,14 @@ import { FILE_KINDS, type FileKind } from '../../../src/shared/files';
 import { normalize } from '../../../src/shared/normalize';
 import { parseQuery } from '../../../src/shared/search';
 import { callOnceWithTimeout, callWithDeadline } from './async-guard';
-import { deserializeCatalogPayload, isValidDriveId } from './catalog-data';
+import {
+  CATALOG_VERSION_CHANGED_CODE,
+  deserializeCatalogPayload,
+  isValidDriveId,
+  joinUtf8Chunks,
+  parseBootstrapResponse,
+} from './catalog-data';
+import { readCatalogSnapshot, writeCatalogSnapshot } from './client-cache';
 import {
   KIND_LABELS,
   SORT_MODES,
@@ -27,14 +34,18 @@ import {
   type TagCountInfo,
 } from './search-engine';
 
+interface GasRunnerMethods {
+  getCatalog(): void;
+  getCatalogBootstrap?(knownCacheVersion: string): void;
+  getCatalogChunk?(cacheVersion: string, index: number): void;
+}
+
 declare const google:
   | {
       script?: {
         run?: {
           withSuccessHandler(fn: (res: string) => void): {
-            withFailureHandler(fn: (err: unknown) => void): {
-              getCatalog(): void;
-            };
+            withFailureHandler(fn: (err: unknown) => void): GasRunnerMethods;
           };
         };
         url?: {
@@ -51,6 +62,7 @@ const PAGE_SIZE = 50;
 const DEBOUNCE_MS = 120;
 const LOCATION_TIMEOUT_MS = 1500;
 const CATALOG_TIMEOUT_MS = 25_000;
+const MAX_CONCURRENT_CHUNKS = 3;
 const SAVED_STORAGE_KEY = 'ctn_saved_ids_v1';
 const RECENT_STORAGE_KEY = 'ctn_recent_ids_v1';
 const MAX_SAVED_IDS = 100;
@@ -1112,44 +1124,190 @@ function initApp(): void {
     }
   }
 
-  function loadCatalog(): void {
-    showLoading();
+  let hasRenderedCatalog = false;
 
-    const onSuccess = (rawJson: string) => {
-      try {
-        const payload = deserializeCatalogPayload(rawJson);
-        const rows = payload.rows;
-        catalogIndex = buildClientIndex(rows);
-        itemsById = new Map<string, IndexedItem>();
-        for (const item of catalogIndex.items) {
-          itemsById.set(item.id, item);
-        }
-        allTags = collectTopTags(catalogIndex.items, 150);
+  function applyCatalogRawJson(rawJson: string, isBackgroundRefresh: boolean): boolean {
+    try {
+      const payload = deserializeCatalogPayload(rawJson);
+      const rows = payload.rows;
+      const prevTargetCount = isBackgroundRefresh ? Math.max(PAGE_SIZE, renderedCount) : PAGE_SIZE;
 
-        loadingBox?.classList.add('hidden');
-        errorBox?.classList.add('hidden');
-        if (footerText && payload?.updatedAt) {
-          footerText.textContent = `Danh mục cập nhật lúc ${payload.updatedAt}`;
-        }
-        syncSavedButtonUi();
-        applyFilters();
-      } catch {
-        showError();
+      catalogIndex = buildClientIndex(rows);
+      itemsById = new Map<string, IndexedItem>();
+      for (const item of catalogIndex.items) {
+        itemsById.set(item.id, item);
       }
-    };
+      allTags = collectTopTags(catalogIndex.items, 150);
+      hasRenderedCatalog = true;
 
-    if (typeof google !== 'undefined' && google?.script?.run) {
+      loadingBox?.classList.add('hidden');
+      errorBox?.classList.add('hidden');
+      if (footerText && payload?.updatedAt) {
+        footerText.textContent = `Danh mục cập nhật lúc ${payload.updatedAt}`;
+      }
+      syncSavedButtonUi();
+      applyFilters();
+
+      while (renderedCount < prevTargetCount && renderedCount < filteredItems.length) {
+        appendMoreResults();
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function fetchSingleCatalogChunk(cacheVersion: string, chunkIndex: number): Promise<string> {
+    return new Promise<string>((resolveChunk, rejectChunk) => {
       callWithDeadline<string>(
         (resolve, reject) => {
-          google.script!.run!.withSuccessHandler(resolve).withFailureHandler(reject).getCatalog();
+          const runner = google!
+            .script!.run!.withSuccessHandler(resolve)
+            .withFailureHandler(reject);
+          if (typeof runner.getCatalogChunk !== 'function') {
+            reject(new Error('Thiếu hàm getCatalogChunk trên máy chủ.'));
+            return;
+          }
+          runner.getCatalogChunk(cacheVersion, chunkIndex);
         },
         CATALOG_TIMEOUT_MS,
-        onSuccess,
-        () => showError(),
+        resolveChunk,
+        rejectChunk,
       );
-    } else {
-      showError();
+    });
+  }
+
+  function fetchAllRemainingChunks(
+    cacheVersion: string,
+    chunkCount: number,
+    firstChunk: string,
+  ): Promise<string> {
+    const parts = new Array<string>(chunkCount).fill('');
+    parts[0] = firstChunk;
+    let nextIndex = 1;
+
+    const runWorker = (): Promise<void> => {
+      const current = nextIndex++;
+      if (current >= chunkCount) {
+        return Promise.resolve();
+      }
+      return fetchSingleCatalogChunk(cacheVersion, current).then((piece) => {
+        parts[current] = piece;
+        return runWorker();
+      });
+    };
+
+    const workers: Promise<void>[] = [];
+    const workerTotal = Math.min(MAX_CONCURRENT_CHUNKS, Math.max(0, chunkCount - 1));
+    for (let w = 0; w < workerTotal; w++) {
+      workers.push(runWorker());
     }
+    return Promise.all(workers).then(() => joinUtf8Chunks(parts));
+  }
+
+  function fetchAndRevalidateFromServer(knownVersion: string, allowVersionRetry: boolean): void {
+    if (typeof google === 'undefined' || !google?.script?.run) {
+      if (!hasRenderedCatalog) {
+        showError();
+      }
+      return;
+    }
+
+    callWithDeadline<string>(
+      (resolve, reject) => {
+        const runner = google.script!.run!.withSuccessHandler(resolve).withFailureHandler(reject);
+        if (typeof runner.getCatalogBootstrap === 'function') {
+          runner.getCatalogBootstrap(knownVersion);
+        } else {
+          runner.getCatalog();
+        }
+      },
+      CATALOG_TIMEOUT_MS,
+      (rawResponse) => {
+        try {
+          const boot = parseBootstrapResponse(rawResponse);
+
+          if (boot.status === 'not_modified') {
+            if (boot.updatedAt && footerText) {
+              footerText.textContent = `Danh mục cập nhật lúc ${boot.updatedAt}`;
+            }
+            return;
+          }
+
+          if (boot.status === 'full') {
+            const isBg = hasRenderedCatalog;
+            if (applyCatalogRawJson(boot.payload, isBg)) {
+              if (boot.cacheVersion) {
+                void writeCatalogSnapshot({
+                  cacheVersion: boot.cacheVersion,
+                  updatedAt: boot.updatedAt,
+                  rawJson: boot.payload,
+                  savedAtMs: Date.now(),
+                });
+              }
+            } else if (!hasRenderedCatalog) {
+              showError();
+            }
+            return;
+          }
+
+          /* Multi-chunk assembly for giant libraries (> 1.8 MB compressed JSON) */
+          fetchAllRemainingChunks(boot.cacheVersion, boot.chunkCount, boot.firstChunk)
+            .then((assembledJson) => {
+              const isBg = hasRenderedCatalog;
+              if (applyCatalogRawJson(assembledJson, isBg)) {
+                if (boot.cacheVersion) {
+                  void writeCatalogSnapshot({
+                    cacheVersion: boot.cacheVersion,
+                    updatedAt: boot.updatedAt,
+                    rawJson: assembledJson,
+                    savedAtMs: Date.now(),
+                  });
+                }
+              } else if (!hasRenderedCatalog) {
+                showError();
+              }
+            })
+            .catch((err: unknown) => {
+              const msg = err instanceof Error ? err.message : String(err);
+              if (allowVersionRetry && msg.includes(CATALOG_VERSION_CHANGED_CODE)) {
+                fetchAndRevalidateFromServer('', false);
+                return;
+              }
+              if (!hasRenderedCatalog) {
+                showError();
+              }
+            });
+        } catch {
+          if (!hasRenderedCatalog) {
+            showError();
+          }
+        }
+      },
+      () => {
+        if (!hasRenderedCatalog) {
+          showError();
+        }
+      },
+    );
+  }
+
+  function loadCatalog(): void {
+    if (!hasRenderedCatalog) {
+      showLoading();
+    }
+
+    void readCatalogSnapshot().then((cached) => {
+      let knownVersion = '';
+      if (cached && !hasRenderedCatalog) {
+        if (applyCatalogRawJson(cached.rawJson, false)) {
+          knownVersion = cached.cacheVersion;
+        }
+      } else if (cached) {
+        knownVersion = cached.cacheVersion;
+      }
+      fetchAndRevalidateFromServer(knownVersion, true);
+    });
   }
 
   /* Wire UI Controls */

@@ -1,7 +1,12 @@
 import { refreshOverviewSheetImpl } from './sheet/overview';
 import { setupSheetImpl } from './sheet/setup';
 import { installHourlyTriggerImpl, openCatalogSpreadsheet, runSyncImpl } from './sync/runner';
-import { getCatalogImpl, refreshCatalogCacheImpl } from './web/catalog-service';
+import {
+  getCatalogBootstrapImpl,
+  getCatalogChunkImpl,
+  getCatalogImpl,
+  refreshCatalogCacheImpl,
+} from './web/catalog-service';
 
 export function onOpen(): void {
   SpreadsheetApp.getUi()
@@ -48,6 +53,14 @@ export function installHourlyTrigger(): void {
 
 export function getCatalog(): string {
   return getCatalogImpl();
+}
+
+export function getCatalogBootstrap(knownCacheVersion?: string): string {
+  return getCatalogBootstrapImpl(knownCacheVersion);
+}
+
+export function getCatalogChunk(cacheVersion: string, index: number): string {
+  return getCatalogChunkImpl(cacheVersion, index);
 }
 
 export function refreshWebCatalog(): void {

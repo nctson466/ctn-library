@@ -80,12 +80,13 @@ npm run gas:push
 
 ## Lệnh phát triển & deploy
 
-| Lệnh                 | Tác dụng                                                                           |
-| -------------------- | ---------------------------------------------------------------------------------- |
-| `npm run check`      | Chạy `typecheck` + `lint` + `format:check` + `test`                                |
-| `npm run gas:build`  | Build TypeScript thành `apps-script/dist/Code.js`, `index.html`, `appsscript.json` |
-| `npm run gas:push`   | Build và đẩy code lên Apps Script (`clasp push -f`)                                |
-| `npm run gas:deploy` | Build, đẩy code và cập nhật Web App giữ nguyên link (`apps-script/deploy.mjs`)     |
+| Lệnh                      | Tác dụng                                                                           |
+| ------------------------- | ---------------------------------------------------------------------------------- |
+| `npm run check`           | Chạy `typecheck` + `lint` + `format:check` + `test`                                |
+| `npm run gas:build`       | Build TypeScript thành `apps-script/dist/Code.js`, `index.html`, `appsscript.json` |
+| `npm run gas:push`        | Build và đẩy code lên Apps Script (`clasp push -f`)                                |
+| `npm run gas:deploy`      | Build, đẩy code và cập nhật Web App giữ nguyên link (`apps-script/deploy.mjs`)     |
+| `npm run prepare-library` | Công cụ dọn kho trên máy trước khi đồng bộ lên Google Drive                        |
 
 > **Deploy Web App & cập nhật giữ nguyên link web:**
 >
@@ -106,3 +107,49 @@ npm run gas:push
 >   ```
 >
 >   _(Luôn truyền `--deploymentId`; nếu chạy `clasp deploy` không có cờ này, Google sẽ tạo một đường link mới.)_
+
+---
+
+## Dọn kho trên máy trước khi đẩy lên Google Drive
+
+Trước khi dùng Google Drive for desktop đồng bộ kho `D:\CTN` (~200 GB) lên thư mục `CTN-Library`, hãy dùng công cụ `prepare-library` để **tự động giải nén `.zip`** (hỗ trợ giải mã tên tiếng Việt `cp1258`), **chuyển file thực thi (`.exe`…) và rác hệ thống sang thư mục cách ly** (không bao giờ xóa file gốc), và **lập báo cáo** file trùng / file nén `.rar`/`.7z` cần xem tay.
+
+### Bước 1: Sao lưu an toàn trước khi dọn
+
+1. **Bắt buộc sao lưu toàn bộ `D:\CTN` sang ổ cứng rời** trước khi làm thật.
+2. Tạo một thư mục cách ly nằm **bên ngoài** `D:\CTN` (ví dụ `D:\CTN-cach-ly` — tuyệt đối không đặt bên trong `D:\CTN`).
+3. Nên copy thử 1 thư mục nhỏ có chứa `.zip` ra `D:\thu-don-kho` để diễn tập trước.
+
+### Bước 2: Chạy thử (`dry-run` – mặc định, không sửa bất kỳ file nào)
+
+```powershell
+npm run prepare-library -- --root "D:\CTN" --quarantine "D:\CTN-cach-ly"
+```
+
+_(Nếu muốn chạy thử thật nhanh bỏ qua bước băm MD5 tìm trùng, thêm cờ `--no-hash`)._
+
+### Bước 3: Đọc báo cáo kiểm tra
+
+Mở thư mục báo cáo vừa in trên màn hình (`D:\CTN-cach-ly\<thời-điểm>\`):
+
+- **`bao-cao.md`**: Tóm tắt tiếng Việt dễ đọc gồm số lượng từng loại file, danh sách ZIP sẽ giải nén, danh sách ZIP phải đoán bảng mã tiếng Việt (cần kiểm tra tên sau giải mã bằng mắt), các file `.rar`/`.7z` hoặc ZIP đặt mật khẩu nằm ở mục **Cần xem tay**, và các nhóm file trùng.
+- **`chi-tiet.csv`**: Mở trực tiếp bằng Microsoft Excel (đã gắn sẵn mã UTF-8 BOM nên hiển thị đúng tiếng Việt).
+
+### Bước 4: Làm thật (`--apply`)
+
+Khi đã xem báo cáo và yên tâm, chạy lại lệnh kèm cờ `--apply`:
+
+```powershell
+npm run prepare-library -- --root "D:\CTN" --quarantine "D:\CTN-cach-ly" --apply
+```
+
+- Mỗi file `.zip` được giải nén vào thư mục tạm `.ctn-partial`, kiểm tra khớp mã CRC32 từng file xong mới đổi sang tên thật rồi chuyển `.zip` gốc sang `D:\CTN-cach-ly\<thời-điểm>\files\`.
+- Nếu lỡ tắt máy giữa chừng, cứ chạy lại đúng lệnh trên — công cụ sẽ tự dọn phần `.ctn-partial` dở dang và làm tiếp an toàn.
+
+### Bước 5: Hoàn tác (`--undo` – nếu muốn quay lại như trước khi chạy)
+
+Mỗi lần chạy `--apply` đều lưu lại sổ nhật ký `nhat-ky.jsonl`. Để đưa toàn bộ file cách ly về chỗ cũ và dọn các thư mục vừa giải nén (chỉ xóa khi nội dung chưa bị bạn chỉnh sửa):
+
+```powershell
+npm run prepare-library -- --undo "D:\CTN-cach-ly\2026-12-05_1030\nhat-ky.jsonl"
+```

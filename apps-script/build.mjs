@@ -15,6 +15,8 @@ export const GLOBAL_FUNCTIONS = [
   { name: 'continueSync', params: '' },
   { name: 'installHourlyTrigger', params: '' },
   { name: 'getCatalog', params: '' },
+  { name: 'getCatalogBootstrap', params: 'knownCacheVersion' },
+  { name: 'getCatalogChunk', params: 'cacheVersion, index' },
   { name: 'refreshWebCatalog', params: '' },
   { name: 'refreshOverviewAndAuditTags', params: '' },
 ];

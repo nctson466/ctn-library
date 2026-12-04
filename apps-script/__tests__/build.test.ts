@@ -38,6 +38,8 @@ describe('apps-script build', () => {
       'continueSync',
       'installHourlyTrigger',
       'getCatalog',
+      'getCatalogBootstrap',
+      'getCatalogChunk',
       'refreshWebCatalog',
       'refreshOverviewAndAuditTags',
     ];
@@ -206,5 +208,154 @@ describe('apps-script build', () => {
     await new Promise<void>((resolveTick) => setTimeout(resolveTick, 160));
     const marks = doc.querySelectorAll('#resultsList mark.hl-mark');
     expect(marks.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('renders cached IndexedDB snapshot immediately (~0.1s) before server responds, then seamlessly revalidates multi-chunk updates', async () => {
+    const rawHtml = readFileSync(resolve(distDir, 'index.html'), 'utf8');
+
+    const cachedRawJson = JSON.stringify({
+      v: 3,
+      updatedAt: '2026-12-03 08:00',
+      folders: ['00. Common'],
+      autoTags: ['Common'],
+      rows: [['cached_1', '01. Bản lưu trên máy.pdf', 'pdf', 0, 0, '', 1.2, '2026-12-03 08:00']],
+    });
+
+    const freshFullJson = JSON.stringify({
+      v: 3,
+      updatedAt: '2026-12-04 11:30',
+      folders: ['00. Common', '02. Nhạc SP'],
+      autoTags: ['Common', 'Nhạc SP'],
+      rows: [
+        ['cached_1', '01. Bản lưu trên máy.pdf', 'pdf', 0, 0, '', 1.2, '2026-12-03 08:00'],
+        ['fresh_2', '02. Bài nhạc mới cập nhật.mp3', 'audio', 1, 1, 'Mới', 5.4, '2026-12-04 11:30'],
+      ],
+    });
+
+    // Split freshFullJson into 3 pieces to exercise getCatalogBootstrap('chunked') + getCatalogChunk(1, 2)
+    const p0 = freshFullJson.slice(0, 60);
+    const p1 = freshFullJson.slice(60, 140);
+    const p2 = freshFullJson.slice(140);
+
+    const idbMemory = new Map<string, unknown>([
+      [
+        'latest',
+        {
+          cacheVersion: 'v3_old_cached',
+          updatedAt: '2026-12-03 08:00',
+          rawJson: cachedRawJson,
+          savedAtMs: 1000,
+        },
+      ],
+    ]);
+
+    let resolveBootstrapRpc: ((res: string) => void) | null = null;
+    let receivedKnownVersion = '';
+    const requestedChunkIndices: number[] = [];
+
+    const dom = new JSDOM(rawHtml, {
+      runScripts: 'dangerously',
+      url: 'https://example.com/',
+      beforeParse(window) {
+        (window as unknown as Record<string, unknown>).indexedDB = {
+          open() {
+            const req: Record<string, unknown> = { result: null, onsuccess: null };
+            queueMicrotask(() => {
+              req.result = {
+                objectStoreNames: { contains: () => true },
+                close() {},
+                transaction() {
+                  const tx: Record<string, unknown> = { oncomplete: null };
+                  return Object.assign(tx, {
+                    objectStore: () => ({
+                      get(k: string) {
+                        const gr: Record<string, unknown> = { onsuccess: null };
+                        queueMicrotask(() => {
+                          gr.result = idbMemory.get(k);
+                          if (typeof gr.onsuccess === 'function') (gr.onsuccess as () => void)();
+                        });
+                        return gr;
+                      },
+                      put(val: unknown, k: string) {
+                        idbMemory.set(k, val);
+                        queueMicrotask(() => {
+                          if (typeof tx.oncomplete === 'function') (tx.oncomplete as () => void)();
+                        });
+                        return {};
+                      },
+                    }),
+                  });
+                },
+              };
+              if (typeof req.onsuccess === 'function') (req.onsuccess as () => void)();
+            });
+            return req;
+          },
+        };
+
+        (window as unknown as Record<string, unknown>).google = {
+          script: {
+            url: {
+              getLocation(cb: (loc: { hash: string }) => void) {
+                cb({ hash: '' });
+              },
+            },
+            history: { replace() {} },
+            run: {
+              withSuccessHandler(onOk: (res: string) => void) {
+                return {
+                  withFailureHandler() {
+                    return {
+                      getCatalog() {},
+                      getCatalogBootstrap(knownVer: string) {
+                        receivedKnownVersion = knownVer;
+                        resolveBootstrapRpc = onOk;
+                      },
+                      getCatalogChunk(_ver: string, idx: number) {
+                        requestedChunkIndices.push(idx);
+                        onOk(idx === 1 ? p1 : p2);
+                      },
+                    };
+                  },
+                };
+              },
+            },
+          },
+        };
+      },
+    });
+
+    const doc = dom.window.document;
+    await new Promise<void>((r) => setTimeout(r, 10));
+
+    // 1. Server has NOT replied yet, yet cached catalog is ALREADY rendered and interactive!
+    expect(receivedKnownVersion).toBe('v3_old_cached');
+    expect(doc.getElementById('loadingBox')?.classList.contains('hidden')).toBe(true);
+    expect(doc.querySelectorAll('#resultsList .row-item')).toHaveLength(1);
+    expect(doc.querySelector('#resultsList .row-title')?.textContent).toBe(
+      '01. Bản lưu trên máy.pdf',
+    );
+
+    // 2. Now server responds in background with a 3-chunk update -> UI hot-swaps to 2 rows & updates IndexedDB
+    resolveBootstrapRpc!(
+      JSON.stringify({
+        status: 'chunked',
+        cacheVersion: 'v3_fresh_2',
+        updatedAt: '2026-12-04 11:30',
+        chunkCount: 3,
+        firstChunk: p0,
+      }),
+    );
+
+    await new Promise<void>((r) => setTimeout(r, 20));
+    expect(requestedChunkIndices.sort()).toEqual([1, 2]);
+    expect(doc.querySelectorAll('#resultsList .row-item')).toHaveLength(2);
+    expect(doc.getElementById('footerText')?.textContent).toBe(
+      'Danh mục cập nhật lúc 2026-12-04 11:30',
+    );
+
+    const savedSnap = idbMemory.get('latest') as { cacheVersion: string; rawJson: string };
+    expect(savedSnap.cacheVersion).toBe('v3_fresh_2');
+    expect(savedSnap.rawJson).toBe(freshFullJson);
   });
 });
