@@ -10,12 +10,13 @@ export const GLOBAL_FUNCTIONS = [
   { name: 'onOpen', params: 'e' },
   { name: 'setupSheet', params: '' },
   { name: 'doGet', params: 'e' },
-  { name: 'syncLibrary', params: '' },
+  { name: 'syncLibrary', params: 'e' },
   { name: 'syncLibraryConfirmMassDelete', params: '' },
   { name: 'continueSync', params: '' },
   { name: 'installHourlyTrigger', params: '' },
   { name: 'getCatalog', params: '' },
   { name: 'refreshWebCatalog', params: '' },
+  { name: 'refreshOverviewAndAuditTags', params: '' },
 ];
 
 /**

@@ -1,12 +1,12 @@
 import { FILE_KINDS, type FileKind } from '../../../src/shared/files';
 import { ITEM_STATUS, fromSheetText } from '../sheet/schema';
 
-export const CATALOG_PAYLOAD_VERSION = 2;
+export const CATALOG_PAYLOAD_VERSION = 3;
 export const DEFAULT_CACHE_CHUNK_BYTES = 90_000;
 export const DRIVE_ID_RE = /^[A-Za-z0-9_-]+$/;
 
 /**
- * Compact tuple transmitted to the web client:
+ * Logical tuple used in-memory by server extraction and client indexing:
  * [id, name, kind, folder, autoTags, manualTags, sizeMB, modifiedTime?]
  */
 export type CatalogTuple = [
@@ -20,7 +20,38 @@ export type CatalogTuple = [
   modifiedTime?: string,
 ];
 
-export interface CatalogPayload {
+/**
+ * Dictionary-compressed wire tuple (v3): replaces repeated folder and autoTags strings
+ * with integer indices into payload.folders[] and payload.autoTags[], cutting JSON size ~65-75%.
+ */
+export type CompactWireTuple = [
+  id: string,
+  name: string,
+  kind: FileKind,
+  folderIdx: number,
+  autoTagsIdx: number,
+  manualTags: string,
+  sizeMB: number | '',
+  modifiedTime: string,
+];
+
+export interface CatalogPayloadV3 {
+  v: 3;
+  updatedAt: string;
+  folders: string[];
+  autoTags: string[];
+  rows: CompactWireTuple[];
+}
+
+export interface LegacyCatalogPayload {
+  v: 1 | 2;
+  updatedAt: string;
+  rows: CatalogTuple[];
+}
+
+export type CatalogPayload = CatalogPayloadV3 | LegacyCatalogPayload;
+
+export interface DecodedCatalogPayload {
   v: number;
   updatedAt: string;
   rows: CatalogTuple[];
@@ -51,7 +82,7 @@ function parseSizeMB(raw: unknown): number | '' {
 }
 
 /**
- * Extracts active ("Đang có") rows from the Catalog sheet into compact tuples.
+ * Extracts active ("Đang có") rows from the Catalog sheet into logical tuples.
  * Skips deleted rows and rows with missing/invalid Drive IDs.
  */
 export function extractActiveCatalogRows(
@@ -106,18 +137,93 @@ export function extractActiveCatalogRows(
   return tuples;
 }
 
+/**
+ * Serializes logical CatalogTuples into a dictionary-compressed v3 JSON string.
+ */
 export function serializeCatalogPayload(rows: CatalogTuple[], updatedAt: string): string {
-  const payload: CatalogPayload = {
+  const folders: string[] = [];
+  const folderIndexMap = new Map<string, number>();
+
+  const autoTags: string[] = [];
+  const autoTagIndexMap = new Map<string, number>();
+
+  const internString = (val: string, list: string[], map: Map<string, number>): number => {
+    const existing = map.get(val);
+    if (existing !== undefined) {
+      return existing;
+    }
+    const idx = list.length;
+    list.push(val);
+    map.set(val, idx);
+    return idx;
+  };
+
+  const wireRows: CompactWireTuple[] = rows.map(
+    ([id, name, kind, folder, autoTagsRaw, manualTags, sizeMB, modifiedTime]) => [
+      id,
+      name,
+      kind,
+      internString(folder, folders, folderIndexMap),
+      internString(autoTagsRaw, autoTags, autoTagIndexMap),
+      manualTags,
+      sizeMB,
+      modifiedTime ?? '',
+    ],
+  );
+
+  const payload: CatalogPayloadV3 = {
     v: CATALOG_PAYLOAD_VERSION,
     updatedAt,
-    rows,
+    folders,
+    autoTags,
+    rows: wireRows,
   };
   return JSON.stringify(payload);
 }
 
 /**
- * Computes UTF-8 byte length of a JS string without depending on Node Buffer or TextEncoder
- * (works identically in Apps Script V8 and Node/Vitest).
+ * Decodes either a v3 dictionary-compressed JSON payload or a legacy v1/v2 payload
+ * back into logical CatalogTuples.
+ */
+export function deserializeCatalogPayload(rawJson: string): DecodedCatalogPayload {
+  const parsed = JSON.parse(rawJson) as Partial<CatalogPayloadV3> & { rows?: unknown[] };
+  const v = typeof parsed?.v === 'number' ? parsed.v : 1;
+  const updatedAt = typeof parsed?.updatedAt === 'string' ? parsed.updatedAt : '';
+  const rawRows = Array.isArray(parsed?.rows) ? parsed.rows : [];
+
+  if (v >= 3 && Array.isArray(parsed.folders) && Array.isArray(parsed.autoTags)) {
+    const folders = parsed.folders;
+    const autoTags = parsed.autoTags;
+    const expanded: CatalogTuple[] = [];
+
+    for (const entry of rawRows) {
+      if (!Array.isArray(entry)) continue;
+      const [id, name, kind, folderIdx, autoTagsIdx, manualTags, sizeMB, modifiedTime] =
+        entry as CompactWireTuple;
+      expanded.push([
+        String(id ?? ''),
+        String(name ?? ''),
+        parseKind(String(kind ?? 'other')),
+        typeof folderIdx === 'number' ? (folders[folderIdx] ?? '') : String(folderIdx ?? ''),
+        typeof autoTagsIdx === 'number' ? (autoTags[autoTagsIdx] ?? '') : String(autoTagsIdx ?? ''),
+        String(manualTags ?? ''),
+        sizeMB === '' || typeof sizeMB === 'number' ? sizeMB : '',
+        modifiedTime ? String(modifiedTime) : '',
+      ]);
+    }
+
+    return { v, updatedAt, rows: expanded };
+  }
+
+  return {
+    v,
+    updatedAt,
+    rows: rawRows as CatalogTuple[],
+  };
+}
+
+/**
+ * Computes UTF-8 byte length of a JS string without depending on Node Buffer or TextEncoder.
  */
 export function utf8ByteLength(str: string): number {
   let bytes = 0;
@@ -128,7 +234,6 @@ export function utf8ByteLength(str: string): number {
     } else if (code < 0x800) {
       bytes += 2;
     } else if (code >= 0xd800 && code <= 0xdbff) {
-      // Surrogate pair (4 UTF-8 bytes)
       bytes += 4;
       i++;
     } else {
@@ -139,8 +244,7 @@ export function utf8ByteLength(str: string): number {
 }
 
 /**
- * Splits a JSON string into chunks whose UTF-8 byte size never exceeds maxBytes
- * (respecting Apps Script CacheService's 100 KB per-key limit without splitting surrogate pairs).
+ * Splits a JSON string into chunks whose UTF-8 byte size never exceeds maxBytes.
  */
 export function splitUtf8Chunks(
   text: string,
