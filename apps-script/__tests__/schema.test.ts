@@ -6,8 +6,11 @@ import {
   DUPLICATES_HEADERS,
   DUPLICATES_TEXT_HEADERS,
   MANUAL_TAG_HEADER,
+  MAX_LOG_ROWS,
+  OVERVIEW_HEADERS,
   SHEET_NAMES,
   SHEET_SPECS,
+  computeLogRowsToDelete,
   computeTextFormatRanges,
   computeUnprotectedTagRange,
   findMissingConfigRows,
@@ -17,13 +20,17 @@ import {
 } from '../src/sheet/schema';
 
 describe('sheet schema', () => {
-  it('defines all 4 required tabs with expected columns', () => {
+  it('defines all 5 tabs (including Tổng quan) with expected columns', () => {
     expect(SHEET_SPECS.map((s) => s.name)).toEqual([
+      SHEET_NAMES.OVERVIEW,
       SHEET_NAMES.CATALOG,
       SHEET_NAMES.DUPLICATES,
       SHEET_NAMES.LOG,
       SHEET_NAMES.CONFIG,
     ]);
+
+    const overview = SHEET_SPECS.find((s) => s.name === SHEET_NAMES.OVERVIEW);
+    expect(overview?.headers).toEqual(OVERVIEW_HEADERS);
 
     const catalog = SHEET_SPECS.find((s) => s.name === SHEET_NAMES.CATALOG);
     expect(catalog?.headers).toHaveLength(12);
@@ -124,22 +131,29 @@ describe('sheet schema', () => {
   });
 
   describe('computeTextFormatRanges', () => {
-    it('groups contiguous text columns on Danh mục (including Sửa lần cuối & Lần quét) and skips numeric Kích thước (MB)', () => {
+    it('groups contiguous text columns on Danh mục and skips numeric Kích thước (MB)', () => {
       const ranges = computeTextFormatRanges(CATALOG_HEADERS, CATALOG_TEXT_HEADERS, 500);
-      // Cols 1..6 (Drive ID..Tag thêm), cols 8..12 (MD5..Link); col 7 (Kích thước MB) stays numeric
       expect(ranges).toEqual([
         { startRow: 2, startCol: 1, numRows: 499, numCols: 6 },
         { startRow: 2, startCol: 8, numRows: 499, numCols: 5 },
       ]);
     });
 
-    it('groups contiguous text columns on Trùng lặp', () => {
+    it('groups contiguous text columns on upgraded 11-column Trùng lặp', () => {
       const ranges = computeTextFormatRanges(DUPLICATES_HEADERS, DUPLICATES_TEXT_HEADERS, 50);
-      // Col 1 (Nhóm MD5) and cols 5..8 (Drive ID..Link)
+      // Cols 1..2 (Mã nhóm, Nhóm MD5) and cols 6..11 (Gợi ý kiểm tra..Link thư mục)
       expect(ranges).toEqual([
-        { startRow: 2, startCol: 1, numRows: 49, numCols: 1 },
-        { startRow: 2, startCol: 5, numRows: 49, numCols: 4 },
+        { startRow: 2, startCol: 1, numRows: 49, numCols: 2 },
+        { startRow: 2, startCol: 6, numRows: 49, numCols: 6 },
       ]);
+    });
+  });
+
+  describe('computeLogRowsToDelete', () => {
+    it('keeps up to MAX_LOG_ROWS (1000) data rows and trims oldest excess rows', () => {
+      expect(computeLogRowsToDelete(1001, MAX_LOG_ROWS)).toBe(0); // row 1 header + 1000 data rows
+      expect(computeLogRowsToDelete(1002, MAX_LOG_ROWS)).toBe(1);
+      expect(computeLogRowsToDelete(1051, MAX_LOG_ROWS)).toBe(50);
     });
   });
 

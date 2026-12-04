@@ -39,6 +39,7 @@ describe('apps-script build', () => {
       'installHourlyTrigger',
       'getCatalog',
       'refreshWebCatalog',
+      'refreshOverviewAndAuditTags',
     ];
     for (const fnName of expectedGlobals) {
       expect(code).toContain(`function ${fnName}(`);
@@ -93,29 +94,13 @@ describe('apps-script build', () => {
     );
 
     const mockPayload = JSON.stringify({
-      v: 2,
+      v: 3,
       updatedAt: '2026-12-03 16:00',
+      folders: ['02. Nhạc SP - CTN/RUNG CHUÔNG CHÙA', '01. Ảnh giới thiệu CTN'],
+      autoTags: ['Nhạc SP - CTN, RUNG CHUÔNG CHÙA', 'Ảnh giới thiệu CTN'],
       rows: [
-        [
-          'file123',
-          '01. Rung Chuông Chùa.mp3',
-          'audio',
-          '02. Nhạc SP - CTN/RUNG CHUÔNG CHÙA',
-          'Nhạc SP - CTN, RUNG CHUÔNG CHÙA',
-          'Phật Đản',
-          4.2,
-          '2026-12-03 15:00',
-        ],
-        [
-          'img456',
-          '02. Ảnh Lễ Hoa Đăng.jpg',
-          'image',
-          '01. Ảnh giới thiệu CTN',
-          'Ảnh giới thiệu CTN',
-          'Vu Lan',
-          3.8,
-          '2026-12-04 08:00',
-        ],
+        ['file123', '01. Rung Chuông Chùa.mp3', 'audio', 0, 0, 'Phật Đản', 4.2, '2026-12-03 15:00'],
+        ['img456', '02. Ảnh Lễ Hoa Đăng.jpg', 'image', 1, 1, 'Vu Lan', 3.8, '2026-12-04 08:00'],
       ],
     });
 

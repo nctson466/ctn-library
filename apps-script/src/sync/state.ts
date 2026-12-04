@@ -1,8 +1,11 @@
-import type { SyncState } from './types';
+import type { DriveChangeCheckResult, SyncState } from './types';
 
 export const SYNC_STATE_PROPERTY = 'SYNC_STATE';
+export const DRIVE_CHANGE_TOKEN_PROPERTY = 'DRIVE_CHANGE_TOKEN';
+export const LAST_FULL_SCAN_MS_PROPERTY = 'LAST_FULL_SCAN_MS';
 
 export const STALE_SYNC_MS = 6 * 60 * 60 * 1000; // 6 hours
+export const FULL_SCAN_MAX_INTERVAL_MS = 24 * 60 * 60 * 1000; // Force full scan at least every 24h
 export const RUN_BUDGET_MS = 270_000; // 4.5 minutes
 export const HARD_LIMIT_MS = 360_000; // 6 minutes
 export const MERGE_RESERVE_MS = 120_000; // 2 minutes reserved for merge phase
@@ -31,6 +34,42 @@ export function decideStart(state: SyncState | null, nowMs: number): StartDecisi
     return 'restartStale';
   }
   return 'resume';
+}
+
+/**
+ * Decides whether a scheduled hourly trigger may even query Drive.Changes
+ * (skipping the full BFS crawl if 0 Drive changes occurred within the last 24h).
+ * Manual menu runs, continuations, mass-delete confirmations, and stale full scans
+ * always perform a full scan.
+ */
+export function canAttemptIncrementalCheck(params: {
+  isScheduledTrigger: boolean;
+  confirmMassDelete: boolean;
+  isContinuation: boolean;
+  existingState: SyncState | null;
+  savedChangeToken: string | null;
+  lastFullScanMs: number;
+  nowMs: number;
+  maxIntervalMs?: number;
+}): boolean {
+  const maxInterval = params.maxIntervalMs ?? FULL_SCAN_MAX_INTERVAL_MS;
+  if (!params.isScheduledTrigger || params.confirmMassDelete || params.isContinuation) {
+    return false;
+  }
+  if (params.existingState !== null) {
+    return false;
+  }
+  if (!params.savedChangeToken || !params.savedChangeToken.trim()) {
+    return false;
+  }
+  if (!Number.isFinite(params.lastFullScanMs) || params.lastFullScanMs <= 0) {
+    return false;
+  }
+  return params.nowMs - params.lastFullScanMs < maxInterval;
+}
+
+export function shouldSkipFullScan(checkResult: DriveChangeCheckResult | null): boolean {
+  return checkResult !== null && checkResult.hasChanges === false;
 }
 
 /**

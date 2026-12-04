@@ -1,6 +1,6 @@
 import { DRIVE_FOLDER_MIME } from './scanner';
 import { RETRY_DELAYS_MS, SyncConfigError, isConfigOrPermissionError, withRetry } from './state';
-import type { DriveItem, DriveListPage } from './types';
+import type { DriveChangeCheckResult, DriveItem, DriveListPage } from './types';
 
 const LIST_FIELDS = 'nextPageToken, files(id,name,mimeType,size,md5Checksum,modifiedTime)';
 
@@ -44,6 +44,52 @@ export function verifyRootFolder(folderId: string): void {
     throw new SyncConfigError(
       `ID "${trimmed}" trong tab Cấu hình không phải là một thư mục Drive.`,
     );
+  }
+}
+
+/**
+ * Fetches the current Drive Changes startPageToken (read-only) before starting a full scan.
+ * Returns null safely if Drive.Changes is unavailable.
+ */
+export function fetchDriveStartPageToken(): string | null {
+  try {
+    if (!Drive.Changes) {
+      return null;
+    }
+    const res = Drive.Changes.getStartPageToken({ supportsAllDrives: true });
+    return res.startPageToken ? String(res.startPageToken).trim() : null;
+  } catch (err) {
+    console.warn('[CTN sync] Không lấy được startPageToken của Drive.Changes:', err);
+    return null;
+  }
+}
+
+/**
+ * Performs a lightweight 1-call check on Drive.Changes to see if ANY file/folder changed
+ * since savedToken. Returns null on error so the caller safely falls back to a full scan.
+ */
+export function checkDriveChangesSince(savedToken: string): DriveChangeCheckResult | null {
+  try {
+    if (!Drive.Changes || !savedToken.trim()) {
+      return null;
+    }
+    const res = Drive.Changes.list({
+      pageToken: savedToken.trim(),
+      pageSize: 10,
+      fields: 'newStartPageToken,nextPageToken,changes(fileId)',
+      supportsAllDrives: true,
+      includeItemsFromAllDrives: true,
+    });
+    const changes = res.changes ?? [];
+    const hasChanges = changes.length > 0 || Boolean(res.nextPageToken);
+    const nextToken = res.newStartPageToken ? String(res.newStartPageToken).trim() : savedToken;
+    return { hasChanges, nextToken };
+  } catch (err) {
+    console.warn(
+      '[CTN sync] Không kiểm tra nhanh được Drive.Changes, chuyển sang quét đầy đủ:',
+      err,
+    );
+    return null;
   }
 }
 

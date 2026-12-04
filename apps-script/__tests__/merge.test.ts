@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { CATALOG_HEADERS, ITEM_STATUS } from '../src/sheet/schema';
-import { buildDriveViewLink, mergeCatalog, splitCatalogColumns } from '../src/sync/merge';
+import {
+  buildDriveViewLink,
+  isCatalogUnchanged,
+  mergeCatalog,
+  splitCatalogColumns,
+} from '../src/sync/merge';
 import type { ScannedFile } from '../src/sync/types';
 
 function makeFile(overrides: Partial<ScannedFile> = {}): ScannedFile {
@@ -310,5 +315,70 @@ describe('mergeCatalog', () => {
     expect(second.stats.added).toBe(0);
     expect(second.stats.updated).toBe(0);
     expect(second.stats.markedDeleted).toBe(0);
+    expect(isCatalogUnchanged(second.stats)).toBe(true);
+  });
+
+  it('inherits manual "Tag thêm" onto newly appended files replacing deleted/missing files in the same folder+name', () => {
+    const oldPdf = makeFile({
+      id: 'old-pdf-id',
+      name: 'Kinh Hòa Bình.pdf',
+      kind: 'pdf',
+      folder: '00. Common/Kinh',
+      md5: 'old-md5',
+    });
+    const prevDeletedSlide = makeFile({
+      id: 'old-slide-id',
+      name: 'Hướng dẫn thiền.pptx',
+      kind: 'doc',
+      folder: '05. Bồ Đề',
+      md5: 'old-slide-md5',
+    });
+    const untouched = makeFile({ id: 'keep-1', name: 'Keep.mp3' });
+
+    const existingRows = [
+      makeExistingRow(oldPdf, 'Tụng niệm, Chữ lớn', ITEM_STATUS.ACTIVE),
+      makeExistingRow(prevDeletedSlide, 'Slide chuẩn', ITEM_STATUS.DELETED),
+      makeExistingRow(untouched, 'Giữ nguyên'),
+    ];
+
+    const scanned: ScannedFile[] = [
+      untouched,
+      makeFile({
+        id: 'new-pdf-id',
+        name: 'Kinh Hòa Bình.pdf'.normalize('NFD'),
+        kind: 'pdf',
+        folder: '00. Common/Kinh',
+        md5: 'updated-v2-md5',
+      }),
+      makeFile({
+        id: 'new-slide-id',
+        name: 'hướng dẫn thiền.pptx',
+        kind: 'doc',
+        folder: '05. Bồ Đề',
+        md5: 'updated-slide-md5',
+      }),
+      makeFile({
+        id: 'unrelated-id',
+        name: 'Bài mới hoàn toàn.mp3',
+        kind: 'audio',
+        folder: '00. Common/Kinh',
+      }),
+    ];
+
+    const result = mergeCatalog(CATALOG_HEADERS, existingRows, scanned, {
+      scanTimeStr: '2026-12-04 09:00',
+      deleteThresholdPercent: 60,
+      deleteThresholdCount: 200,
+      confirmMassDelete: false,
+    });
+
+    expect(result.stats.added).toBe(3);
+    expect(result.stats.inheritedTags).toBe(2);
+    expect(result.appendedRows[0]?.[0]).toBe('new-pdf-id');
+    expect(result.appendedRows[0]?.[5]).toBe('Tụng niệm, Chữ lớn');
+    expect(result.appendedRows[1]?.[0]).toBe('new-slide-id');
+    expect(result.appendedRows[1]?.[5]).toBe('Slide chuẩn');
+    expect(result.appendedRows[2]?.[0]).toBe('unrelated-id');
+    expect(result.appendedRows[2]?.[5]).toBe('');
   });
 });

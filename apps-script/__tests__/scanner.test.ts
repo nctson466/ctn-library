@@ -84,6 +84,7 @@ describe('scanner', () => {
         sizeBytes: 0,
         md5: '',
         modifiedTime: '2026-05-24 08:30',
+        parentFolderId: 'root',
       },
       {
         id: 'f1',
@@ -94,6 +95,7 @@ describe('scanner', () => {
         sizeBytes: 3145728,
         md5: 'md5-f1',
         modifiedTime: '2026-05-24 09:00',
+        parentFolderId: 'd1a',
       },
       {
         id: 'f2',
@@ -104,6 +106,7 @@ describe('scanner', () => {
         sizeBytes: 1048576,
         md5: 'md5-f2',
         modifiedTime: '',
+        parentFolderId: 'd2a',
       },
     ]);
   });

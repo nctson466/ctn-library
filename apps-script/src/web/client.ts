@@ -2,7 +2,7 @@ import { FILE_KINDS, type FileKind } from '../../../src/shared/files';
 import { normalize } from '../../../src/shared/normalize';
 import { parseQuery } from '../../../src/shared/search';
 import { callOnceWithTimeout, callWithDeadline } from './async-guard';
-import { isValidDriveId, type CatalogPayload } from './catalog-data';
+import { deserializeCatalogPayload, isValidDriveId } from './catalog-data';
 import {
   KIND_LABELS,
   SORT_MODES,
@@ -1117,8 +1117,8 @@ function initApp(): void {
 
     const onSuccess = (rawJson: string) => {
       try {
-        const payload = JSON.parse(rawJson) as CatalogPayload;
-        const rows = Array.isArray(payload?.rows) ? payload.rows : [];
+        const payload = deserializeCatalogPayload(rawJson);
+        const rows = payload.rows;
         catalogIndex = buildClientIndex(rows);
         itemsById = new Map<string, IndexedItem>();
         for (const item of catalogIndex.items) {

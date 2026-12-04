@@ -1,4 +1,5 @@
 export const SHEET_NAMES = {
+  OVERVIEW: 'Tổng quan',
   CATALOG: 'Danh mục',
   DUPLICATES: 'Trùng lặp',
   LOG: 'Nhật ký',
@@ -6,7 +7,8 @@ export const SHEET_NAMES = {
 } as const;
 
 export const HIDDEN_SCAN_SHEET = '_scan';
-export const SCAN_COL_COUNT = 9;
+export const SCAN_COL_COUNT = 10;
+export const MAX_LOG_ROWS = 1000;
 
 export const ITEM_STATUS = {
   ACTIVE: 'Đang có',
@@ -26,6 +28,14 @@ export interface SheetTabSpec {
   textHeaders?: readonly string[];
   defaultRows?: readonly ConfigRow[];
 }
+
+export const OVERVIEW_HEADERS = [
+  'Chỉ mục',
+  'Giá trị',
+  'Chi tiết',
+  'Tỷ lệ / Phụ chú',
+  'Link',
+] as const;
 
 export const CATALOG_HEADERS = [
   'Drive ID',
@@ -57,17 +67,29 @@ export const CATALOG_TEXT_HEADERS = [
 ] as const;
 
 export const DUPLICATES_HEADERS = [
+  'Mã nhóm',
   'Nhóm MD5',
   'Kích thước (MB)',
   'Số bản',
   'Dung lượng dư (MB)',
+  'Gợi ý kiểm tra',
   'Drive ID',
   'Tên',
   'Thư mục',
   'Link',
+  'Link thư mục',
 ] as const;
 
-export const DUPLICATES_TEXT_HEADERS = ['Nhóm MD5', 'Drive ID', 'Tên', 'Thư mục', 'Link'] as const;
+export const DUPLICATES_TEXT_HEADERS = [
+  'Mã nhóm',
+  'Nhóm MD5',
+  'Gợi ý kiểm tra',
+  'Drive ID',
+  'Tên',
+  'Thư mục',
+  'Link',
+  'Link thư mục',
+] as const;
 
 export const LOG_HEADERS = [
   'Bắt đầu',
@@ -94,6 +116,10 @@ export const DEFAULT_CONFIG_ROWS: readonly ConfigRow[] = [
 ];
 
 export const SHEET_SPECS: readonly SheetTabSpec[] = [
+  {
+    name: SHEET_NAMES.OVERVIEW,
+    headers: OVERVIEW_HEADERS,
+  },
   {
     name: SHEET_NAMES.CATALOG,
     headers: CATALOG_HEADERS,
@@ -240,8 +266,7 @@ export function computeUnprotectedTagRange(
 
 /**
  * Computes contiguous 1-based column ranges (rows 2..totalRows) that must be formatted as
- * plain text ('@') so Google Sheets does not coerce filenames like "001", "1-2", "=abc",
- * "+84...", "- bài 1", or numeric MD5 hashes into numbers, dates, or formulas.
+ * plain text ('@') so Google Sheets does not coerce filenames, numeric MD5s, or group codes.
  */
 export function computeTextFormatRanges(
   headers: readonly string[],
@@ -287,4 +312,19 @@ export function computeTextFormatRanges(
   });
 
   return ranges;
+}
+
+/**
+ * Computes how many oldest log rows (starting at row 2) should be deleted after appending
+ * a new log entry so the Log sheet never grows past maxDataRows.
+ */
+export function computeLogRowsToDelete(
+  lastRowAfterAppend: number,
+  maxDataRows: number = MAX_LOG_ROWS,
+): number {
+  const currentDataRows = Math.max(0, lastRowAfterAppend - 1);
+  if (currentDataRows <= maxDataRows) {
+    return 0;
+  }
+  return currentDataRows - maxDataRows;
 }

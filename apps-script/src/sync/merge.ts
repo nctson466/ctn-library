@@ -1,6 +1,6 @@
 import { ITEM_STATUS, MANUAL_TAG_HEADER, fromSheetText, toSheetText } from '../sheet/schema';
 import { formatVietnamTime } from './state';
-import type { CellValue, MergeOptions, MergeResult, ScannedFile } from './types';
+import type { CellValue, MergeOptions, MergeResult, MergeStats, ScannedFile } from './types';
 
 export function buildDriveViewLink(fileId: string): string {
   return `https://drive.google.com/file/d/${fileId}/view`;
@@ -11,6 +11,12 @@ export function bytesToMB(sizeBytes: number): number | '' {
     return '';
   }
   return Number((sizeBytes / (1024 * 1024)).toFixed(2));
+}
+
+export function isCatalogUnchanged(stats: MergeStats): boolean {
+  return (
+    stats.added === 0 && stats.updated === 0 && stats.markedDeleted === 0 && stats.restored === 0
+  );
 }
 
 export interface SplitColumnsInfo {
@@ -143,11 +149,16 @@ export function isMassDeleteTriggered(
   return percent > thresholdPercent;
 }
 
+function buildPathNameKey(folder: string, name: string): string {
+  return `${folder.normalize('NFC').trim().toLowerCase()}\0${name.normalize('NFC').trim().toLowerCase()}`;
+}
+
 /**
  * Pure merge of scanned Drive files into existing Catalog rows.
  * - Keyed by "Drive ID"
  * - Existing rows are emitted as leftBlock + rightBlock, NEVER touching the "Tag thêm" column
- * - New files are appended at the end with "Tag thêm" left empty
+ * - New files are appended at the end; if a new file replaces a missing/deleted file with the
+ *   exact same (folder + name) or (MD5 + sizeMB) that had "Tag thêm", the manual tag is inherited
  * - Missing files are marked "Đã xóa" unless mass-delete safety threshold is exceeded
  * - Reappearing files are restored to "Đang có"
  */
@@ -160,6 +171,8 @@ export function mergeCatalog(
   const trimmedHeaders = headers.map((h) => String(h ?? '').trim());
   const split = splitCatalogColumns(trimmedHeaders, MANUAL_TAG_HEADER);
   const idColIdx = trimmedHeaders.indexOf('Drive ID');
+  const nameColIdx = trimmedHeaders.indexOf('Tên');
+  const folderColIdx = trimmedHeaders.indexOf('Thư mục');
   const statusColIdx = trimmedHeaders.indexOf('Trạng thái');
 
   if (idColIdx < 0) {
@@ -175,16 +188,33 @@ export function mergeCatalog(
   let previousActiveCount = 0;
   let missingCount = 0;
 
+  // Collect manual tags from missing/deleted rows keyed by exact (folder + name)
+  // so re-uploading an updated version of a file in the same folder preserves "Tag thêm".
+  const inheritByPathName = new Map<string, string>();
+
   for (const row of existingRows) {
-    const id = String(row[idColIdx] ?? '').trim();
+    const id = fromSheetText(row[idColIdx]).trim();
     if (!id) {
       continue;
     }
-    const status = statusColIdx >= 0 ? String(row[statusColIdx] ?? '').trim() : ITEM_STATUS.ACTIVE;
+    const status = statusColIdx >= 0 ? fromSheetText(row[statusColIdx]).trim() : ITEM_STATUS.ACTIVE;
+    const isPresentOnDrive = scannedById.has(id);
+
     if (status !== ITEM_STATUS.DELETED) {
       previousActiveCount++;
-      if (!scannedById.has(id)) {
+      if (!isPresentOnDrive) {
         missingCount++;
+      }
+    }
+
+    if (!isPresentOnDrive) {
+      const manualTag = fromSheetText(row[split.manualTagColIndex]).trim();
+      if (manualTag) {
+        const prevName = nameColIdx >= 0 ? fromSheetText(row[nameColIdx]).trim() : '';
+        const prevFolder = folderColIdx >= 0 ? fromSheetText(row[folderColIdx]).trim() : '';
+        if (prevName) {
+          inheritByPathName.set(buildPathNameKey(prevFolder, prevName), manualTag);
+        }
       }
     }
   }
@@ -226,7 +256,7 @@ export function mergeCatalog(
     seenExistingIds.add(id);
     const scanned = scannedById.get(id);
     const prevStatus =
-      statusColIdx >= 0 ? String(row[statusColIdx] ?? '').trim() : ITEM_STATUS.ACTIVE;
+      statusColIdx >= 0 ? fromSheetText(row[statusColIdx]).trim() : ITEM_STATUS.ACTIVE;
 
     if (scanned) {
       const fieldMap = buildManagedFieldMap(scanned, ITEM_STATUS.ACTIVE, options.scanTimeStr);
@@ -272,14 +302,26 @@ export function mergeCatalog(
   }
 
   const appendedRows: CellValue[][] = [];
+  const newlyAddedIds = new Set<string>();
+  let inheritedTags = 0;
+
   for (const file of scannedById.values()) {
     if (seenExistingIds.has(file.id)) {
       continue;
     }
+    newlyAddedIds.add(file.id);
+
+    const inheritedManualTag =
+      inheritByPathName.get(buildPathNameKey(file.folder, file.name)) ?? '';
+
+    if (inheritedManualTag) {
+      inheritedTags++;
+    }
+
     const fieldMap = buildManagedFieldMap(file, ITEM_STATUS.ACTIVE, options.scanTimeStr);
     const newRow: CellValue[] = trimmedHeaders.map((header) => {
       if (header === MANUAL_TAG_HEADER) {
-        return '';
+        return inheritedManualTag ? toSheetText(inheritedManualTag) : '';
       }
       return Object.prototype.hasOwnProperty.call(fieldMap, header) ? fieldMap[header]! : '';
     });
@@ -296,11 +338,13 @@ export function mergeCatalog(
       updated,
       markedDeleted,
       restored,
+      inheritedTags,
       missingCount,
       previousActiveCount,
     },
     massDeleteBlocked,
     warning,
     activeFiles: Array.from(scannedById.values()),
+    newlyAddedIds,
   };
 }

@@ -1,17 +1,31 @@
 import {
   CATALOG_TEXT_HEADERS,
+  DUPLICATES_HEADERS,
   DUPLICATES_TEXT_HEADERS,
   HIDDEN_SCAN_SHEET,
+  MAX_LOG_ROWS,
   SCAN_COL_COUNT,
   SHEET_NAMES,
   SHEET_SPECS,
   SPREADSHEET_ID_PROPERTY,
+  computeLogRowsToDelete,
 } from '../sheet/schema';
+import { refreshOverviewSheetImpl } from '../sheet/overview';
 import { applySheetProtection, applyTextFormatting, ensureSheetHeaders } from '../sheet/setup';
 import { refreshCatalogCacheImpl } from '../web/catalog-service';
-import { listFolderChildren, verifyRootFolder } from './drive-client';
-import { buildDuplicateRows, duplicateRowsToSheetValues } from './duplicates';
-import { mergeCatalog } from './merge';
+import {
+  checkDriveChangesSince,
+  fetchDriveStartPageToken,
+  listFolderChildren,
+  verifyRootFolder,
+} from './drive-client';
+import {
+  buildDuplicateBackgrounds,
+  buildDuplicateRows,
+  duplicateRowsToSheetValues,
+} from './duplicates';
+import { detectHygieneIssues } from './hygiene';
+import { isCatalogUnchanged, mergeCatalog } from './merge';
 import {
   deserializeQueueRows,
   deserializeScanFiles,
@@ -20,13 +34,17 @@ import {
 } from './scan-sheet';
 import { runScanStep } from './scanner';
 import {
+  DRIVE_CHANGE_TOKEN_PROPERTY,
+  LAST_FULL_SCAN_MS_PROPERTY,
   RUN_BUDGET_MS,
   SYNC_STATE_PROPERTY,
   SyncConfigError,
+  canAttemptIncrementalCheck,
   classifyRetryOutcome,
   decideStart,
   formatVietnamTime,
   shouldDeferMerge,
+  shouldSkipFullScan,
 } from './state';
 import type { QueueEntry, ScannedFile, SyncConfig, SyncLogEntry, SyncState } from './types';
 
@@ -38,7 +56,7 @@ function showToast(ss: GoogleAppsScript.Spreadsheet.Spreadsheet, message: string
   }
 }
 
-function openCatalogSpreadsheet(): GoogleAppsScript.Spreadsheet.Spreadsheet {
+export function openCatalogSpreadsheet(): GoogleAppsScript.Spreadsheet.Spreadsheet {
   const active = SpreadsheetApp.getActiveSpreadsheet();
   if (active) {
     PropertiesService.getScriptProperties().setProperty(SPREADSHEET_ID_PROPERTY, active.getId());
@@ -164,6 +182,11 @@ function appendLogEntry(ss: GoogleAppsScript.Spreadsheet.Spreadsheet, entry: Syn
         entry.note,
       ],
     ]);
+
+  const toDelete = computeLogRowsToDelete(nextRow, MAX_LOG_ROWS);
+  if (toDelete > 0) {
+    sheet.deleteRows(2, toDelete);
+  }
 }
 
 function sendAlertEmail(recipient: string, subject: string, body: string): void {
@@ -216,6 +239,39 @@ function readAllScannedFiles(
   return deserializeScanFiles(rows);
 }
 
+function writeDuplicatesSheet(
+  ss: GoogleAppsScript.Spreadsheet.Spreadsheet,
+  activeFiles: readonly ScannedFile[],
+): void {
+  const dupSpec = SHEET_SPECS.find((s) => s.name === SHEET_NAMES.DUPLICATES)!;
+  let dupSheet = ss.getSheetByName(SHEET_NAMES.DUPLICATES);
+  if (!dupSheet) {
+    dupSheet = ss.insertSheet(SHEET_NAMES.DUPLICATES);
+  }
+
+  dupSheet.clearContents();
+  dupSheet.clearFormats();
+
+  const dupHeaders = [...DUPLICATES_HEADERS];
+  dupSheet.getRange(1, 1, 1, dupHeaders.length).setValues([dupHeaders]).setFontWeight('bold');
+  dupSheet.setFrozenRows(1);
+
+  const duplicateRows = buildDuplicateRows(activeFiles);
+  const dupValues = duplicateRowsToSheetValues(duplicateRows);
+  const dupTotalRows = Math.max(2, 1 + dupValues.length);
+
+  applyTextFormatting(dupSheet, dupHeaders, DUPLICATES_TEXT_HEADERS, dupTotalRows);
+
+  if (dupValues.length > 0) {
+    const dataRange = dupSheet.getRange(2, 1, dupValues.length, dupHeaders.length);
+    dataRange.setValues(dupValues);
+    const bgMatrix = buildDuplicateBackgrounds(duplicateRows, dupHeaders.length);
+    dataRange.setBackgrounds(bgMatrix);
+  }
+
+  applySheetProtection(dupSheet, dupSpec, dupHeaders, dupTotalRows);
+}
+
 function executeMergePhase(
   ss: GoogleAppsScript.Spreadsheet.Spreadsheet,
   scanSheet: GoogleAppsScript.Spreadsheet.Sheet,
@@ -224,7 +280,6 @@ function executeMergePhase(
   turnStartMs: number,
 ): void {
   const catalogSpec = SHEET_SPECS.find((s) => s.name === SHEET_NAMES.CATALOG)!;
-  const dupSpec = SHEET_SPECS.find((s) => s.name === SHEET_NAMES.DUPLICATES)!;
 
   let catalogSheet = ss.getSheetByName(SHEET_NAMES.CATALOG);
   if (!catalogSheet) {
@@ -246,57 +301,62 @@ function executeMergePhase(
     confirmMassDelete: state.confirmMassDelete,
   });
 
-  const finalRowCount = 1 + existingRows.length + mergeResult.appendedRows.length;
+  // Skip rewriting 200k+ cells on Danh mục and Trùng lặp when nothing changed on Drive!
+  const unchangedOnDrive =
+    existingRows.length > 0 &&
+    isCatalogUnchanged(mergeResult.stats) &&
+    Boolean(ss.getSheetByName(SHEET_NAMES.DUPLICATES));
 
-  // Format plain text columns BEFORE writing to prevent Sheets from coercing names/MD5/formulas.
-  applyTextFormatting(catalogSheet, headers, CATALOG_TEXT_HEADERS, finalRowCount);
+  if (!unchangedOnDrive) {
+    const finalRowCount = 1 + existingRows.length + mergeResult.appendedRows.length;
 
-  if (existingRows.length > 0) {
-    const leftCount = mergeResult.manualTagColIndex;
-    if (leftCount > 0) {
-      catalogSheet.getRange(2, 1, existingRows.length, leftCount).setValues(mergeResult.leftBlock);
+    applyTextFormatting(catalogSheet, headers, CATALOG_TEXT_HEADERS, finalRowCount);
+
+    if (existingRows.length > 0) {
+      const leftCount = mergeResult.manualTagColIndex;
+      if (leftCount > 0) {
+        catalogSheet
+          .getRange(2, 1, existingRows.length, leftCount)
+          .setValues(mergeResult.leftBlock);
+      }
+      const rightStartCol = mergeResult.manualTagColIndex + 2;
+      const rightCount = headers.length - mergeResult.manualTagColIndex - 1;
+      if (rightCount > 0) {
+        catalogSheet
+          .getRange(2, rightStartCol, existingRows.length, rightCount)
+          .setValues(mergeResult.rightBlock);
+      }
     }
-    const rightStartCol = mergeResult.manualTagColIndex + 2; // 1-based column after Tag thêm
-    const rightCount = headers.length - mergeResult.manualTagColIndex - 1;
-    if (rightCount > 0) {
+
+    if (mergeResult.appendedRows.length > 0) {
+      const appendStartRow = existingRows.length + 2;
       catalogSheet
-        .getRange(2, rightStartCol, existingRows.length, rightCount)
-        .setValues(mergeResult.rightBlock);
+        .getRange(appendStartRow, 1, mergeResult.appendedRows.length, headers.length)
+        .setValues(mergeResult.appendedRows);
     }
+
+    applyTextFormatting(catalogSheet, headers, CATALOG_TEXT_HEADERS, finalRowCount);
+    applySheetProtection(catalogSheet, catalogSpec, headers, finalRowCount);
+
+    writeDuplicatesSheet(ss, mergeResult.activeFiles);
   }
 
-  if (mergeResult.appendedRows.length > 0) {
-    const appendStartRow = existingRows.length + 2;
-    catalogSheet
-      .getRange(appendStartRow, 1, mergeResult.appendedRows.length, headers.length)
-      .setValues(mergeResult.appendedRows);
-  }
-
-  // Re-apply plain text formatting and unprotected "Tag thêm" range up to the latest row count.
-  applyTextFormatting(catalogSheet, headers, CATALOG_TEXT_HEADERS, finalRowCount);
-  applySheetProtection(catalogSheet, catalogSpec, headers, finalRowCount);
-
-  // Update Duplicates tab
-  let dupSheet = ss.getSheetByName(SHEET_NAMES.DUPLICATES);
-  if (!dupSheet) {
-    dupSheet = ss.insertSheet(SHEET_NAMES.DUPLICATES);
-  }
-  const dupHeaders = ensureSheetHeaders(dupSheet, dupSpec);
-  const duplicateRows = buildDuplicateRows(mergeResult.activeFiles);
-  const dupValues = duplicateRowsToSheetValues(duplicateRows);
-  const dupLastRow = dupSheet.getLastRow();
-  if (dupLastRow > 1) {
-    dupSheet.getRange(2, 1, dupLastRow - 1, dupHeaders.length).clearContent();
-  }
-  const dupTotalRows = Math.max(2, 1 + dupValues.length);
-  applyTextFormatting(dupSheet, dupHeaders, DUPLICATES_TEXT_HEADERS, dupTotalRows);
-  if (dupValues.length > 0) {
-    dupSheet.getRange(2, 1, dupValues.length, dupValues[0]!.length).setValues(dupValues);
-  }
-  applyTextFormatting(dupSheet, dupHeaders, DUPLICATES_TEXT_HEADERS, dupTotalRows);
+  const hygiene = detectHygieneIssues(mergeResult.activeFiles, mergeResult.newlyAddedIds);
+  const combinedWarning = [mergeResult.warning, hygiene.warningSummary].filter(Boolean).join(' | ');
 
   const totalElapsedSec = Math.round((state.elapsedMs + (Date.now() - turnStartMs)) / 1000);
-  const note = `Thời gian: ${totalElapsedSec}s | Lượt: ${state.turns} | Đã quét: ${scannedFiles.length} file`;
+  const noteParts = [
+    `Thời gian: ${totalElapsedSec}s`,
+    `Lượt: ${state.turns}`,
+    `Đã quét: ${scannedFiles.length} file`,
+  ];
+  if (unchangedOnDrive) {
+    noteParts.push('Không đổi trên Drive (bỏ qua ghi đè Sheet)');
+  }
+  if (mergeResult.stats.inheritedTags > 0) {
+    noteParts.push(`Kế thừa Tag thêm: ${mergeResult.stats.inheritedTags} file`);
+  }
+  const note = noteParts.join(' | ');
 
   appendLogEntry(ss, {
     startedAt: state.startedAtStr,
@@ -305,7 +365,7 @@ function executeMergePhase(
     added: mergeResult.stats.added,
     updated: mergeResult.stats.updated,
     markedDeleted: mergeResult.stats.markedDeleted,
-    warning: mergeResult.warning,
+    warning: combinedWarning,
     note,
   });
 
@@ -317,12 +377,24 @@ function executeMergePhase(
     );
   }
 
+  try {
+    refreshOverviewSheetImpl(ss, mergeResult.activeFiles);
+  } catch (err) {
+    console.warn('[CTN sync] Không cập nhật được tab Tổng quan:', err);
+  }
+
+  // Persist Drive.Changes token & full scan timestamp so subsequent hourly triggers run in ~1.5s
+  const props = PropertiesService.getScriptProperties();
+  const nextChangeToken = state.startChangeToken ?? fetchDriveStartPageToken();
+  if (nextChangeToken) {
+    props.setProperty(DRIVE_CHANGE_TOKEN_PROPERTY, nextChangeToken);
+  }
+  props.setProperty(LAST_FULL_SCAN_MS_PROPERTY, String(Date.now()));
+
   clearScanSheet(ss);
   clearSyncState();
   deleteContinueTriggers();
 
-  // Warm web catalog cache immediately after merge (including when no rows changed,
-  // so manual "Tag thêm" edits propagate within the hourly sync cycle).
   try {
     refreshCatalogCacheImpl(ss);
   } catch (err) {
@@ -335,7 +407,11 @@ function executeMergePhase(
   );
 }
 
-export function runSyncImpl(confirmMassDelete: boolean, isContinuation: boolean): void {
+export function runSyncImpl(
+  confirmMassDelete: boolean,
+  isContinuation: boolean,
+  isScheduledTrigger: boolean = false,
+): void {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(0)) {
     const active = SpreadsheetApp.getActiveSpreadsheet();
@@ -358,9 +434,37 @@ export function runSyncImpl(confirmMassDelete: boolean, isContinuation: boolean)
 
     ss = openCatalogSpreadsheet();
     config = readSyncConfig(ss);
-    const scanSheet = getOrCreateScanSheet(ss);
-
+    const props = PropertiesService.getScriptProperties();
     const existingState = loadSyncState();
+
+    // Fast path for scheduled hourly triggers: 1 Drive.Changes API call (~1s) when Drive had 0 edits
+    const savedChangeToken = props.getProperty(DRIVE_CHANGE_TOKEN_PROPERTY);
+    const lastFullScanMs = Number(props.getProperty(LAST_FULL_SCAN_MS_PROPERTY) ?? '0');
+
+    if (
+      canAttemptIncrementalCheck({
+        isScheduledTrigger,
+        confirmMassDelete,
+        isContinuation,
+        existingState,
+        savedChangeToken,
+        lastFullScanMs,
+        nowMs: turnStartMs,
+      })
+    ) {
+      const changeCheck = checkDriveChangesSince(savedChangeToken!);
+      if (shouldSkipFullScan(changeCheck)) {
+        props.setProperty(DRIVE_CHANGE_TOKEN_PROPERTY, changeCheck!.nextToken);
+        try {
+          refreshCatalogCacheImpl(ss);
+        } catch (err) {
+          console.warn('[CTN sync] Lỗi làm mới cache nhanh trên lượt không đổi:', err);
+        }
+        return;
+      }
+    }
+
+    const scanSheet = getOrCreateScanSheet(ss);
     const decision = decideStart(existingState, turnStartMs);
 
     if (decision === 'restartStale' && existingState) {
@@ -409,6 +513,7 @@ export function runSyncImpl(confirmMassDelete: boolean, isContinuation: boolean)
 
     if (!state) {
       verifyRootFolder(config.rootFolderId);
+      const startChangeToken = fetchDriveStartPageToken() ?? undefined;
       clearScanSheet(ss);
       startedFresh = true;
       state = {
@@ -423,6 +528,7 @@ export function runSyncImpl(confirmMassDelete: boolean, isContinuation: boolean)
         errorCount: 0,
         elapsedMs: 0,
         turns: 1,
+        startChangeToken,
       };
     }
 

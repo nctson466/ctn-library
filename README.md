@@ -56,14 +56,14 @@ _(Lưu ý: `.clasp.json` đã nằm trong `.gitignore`, không bao giờ commit 
 npm run gas:push
 ```
 
-### Bước 6: Khởi tạo 4 tab trên Google Sheet
+### Bước 6: Khởi tạo 5 tab trên Google Sheet
 
 1. Mở Google Sheet **"CTN – Danh mục"** vừa tạo (có thể mở từ Google Drive hoặc chạy `clasp open-script` rồi mở Sheet gắn kèm).
 2. Tải lại trang Google Sheet (F5) để hiện menu **CTN** trên thanh công cụ.
 3. Chọn **CTN → Tạo cấu trúc Sheet**.
 4. Lần đầu chạy, Google sẽ hỏi cấp quyền — chọn tài khoản chủ dự án → **Nâng cao** → **Đi tới dự án** → **Cho phép**.
-5. Kiểm tra Sheet đã có đủ 4 tab: `Danh mục`, `Trùng lặp`, `Nhật ký`, `Cấu hình` (dòng 1 in đậm và cố định).
-6. Có thể chạy lại **CTN → Tạo cấu trúc Sheet** bất kỳ lúc nào mà không làm mất dữ liệu đã có.
+5. Kiểm tra Sheet đã có đủ 5 tab: `Tổng quan`, `Danh mục`, `Trùng lặp`, `Nhật ký`, `Cấu hình` (dòng 1 in đậm và cố định).
+6. Có thể chạy lại **CTN → Tạo cấu trúc Sheet** hoặc **CTN → Làm mới Tổng quan & Rà soát Tag** bất kỳ lúc nào mà không làm mất dữ liệu đã có.
 
 ---
 

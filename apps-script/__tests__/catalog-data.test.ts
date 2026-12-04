@@ -5,16 +5,18 @@ import {
   DEFAULT_CACHE_CHUNK_BYTES,
   buildCacheChunkKey,
   buildCacheMetaKey,
+  deserializeCatalogPayload,
   extractActiveCatalogRows,
   isValidDriveId,
   joinUtf8Chunks,
   serializeCatalogPayload,
   splitUtf8Chunks,
   utf8ByteLength,
+  type CatalogTuple,
 } from '../src/web/catalog-data';
 
-describe('catalog-data (server extraction & UTF-8 cache chunking)', () => {
-  it('extracts only active rows with valid Drive IDs, modifiedTime, and unescapes formula prefixes', () => {
+describe('catalog-data (server extraction, v3 dictionary compression & UTF-8 cache chunking)', () => {
+  it('extracts active rows, compresses folders/autoTags into v3 dictionary tables, and decodes losslessly', () => {
     const rows = [
       [
         'abc_123-XYZ',
@@ -75,13 +77,44 @@ describe('catalog-data (server extraction & UTF-8 cache chunking)', () => {
     ]);
 
     const json = serializeCatalogPayload(extracted, '2026-12-03 15:00');
-    const parsed = JSON.parse(json) as { v: number; updatedAt: string; rows: unknown[] };
-    expect(parsed.v).toBe(CATALOG_PAYLOAD_VERSION);
-    expect(parsed.updatedAt).toBe('2026-12-03 15:00');
-    expect(parsed.rows).toEqual(extracted);
+    const decoded = deserializeCatalogPayload(json);
+    expect(decoded.v).toBe(CATALOG_PAYLOAD_VERSION);
+    expect(decoded.updatedAt).toBe('2026-12-03 15:00');
+    expect(decoded.rows).toEqual(extracted);
+
+    // Also backward-compatible with legacy v2 raw row payloads
+    const legacyV2 = JSON.stringify({ v: 2, updatedAt: '2026-12-03 14:00', rows: extracted });
+    expect(deserializeCatalogPayload(legacyV2).rows).toEqual(extracted);
 
     expect(buildCacheMetaKey('123')).toBe(`catalog:p${CATALOG_PAYLOAD_VERSION}:123:meta`);
     expect(buildCacheChunkKey('123', 0)).toBe(`catalog:p${CATALOG_PAYLOAD_VERSION}:123:0`);
+  });
+
+  it('reduces payload UTF-8 byte size by > 60% on 5,000 realistic library items across 50 folders', () => {
+    const tuples: CatalogTuple[] = [];
+    for (let i = 0; i < 5000; i++) {
+      const fIdx = i % 50;
+      tuples.push([
+        `drive_file_id_${i}`,
+        `0${(i % 9) + 1}. Ảnh Lễ Phật Đản Chùa Linh Quang (${i}).JPG`,
+        'image',
+        `01. Ảnh giới thiệu CTN - Chùa - SP/[24.05.2026] Lễ Phật Đản Chùa Linh Quang đợt ${fIdx}`,
+        `Ảnh giới thiệu CTN - Chùa - SP, [24.05.2026] Lễ Phật Đản Chùa Linh Quang đợt ${fIdx}`,
+        '',
+        4.5,
+        '2026-12-03 10:00',
+      ]);
+    }
+
+    const uncompressedBytes = utf8ByteLength(
+      JSON.stringify({ v: 2, updatedAt: '2026-12-04 08:00', rows: tuples }),
+    );
+    const compressedJson = serializeCatalogPayload(tuples, '2026-12-04 08:00');
+    const compressedBytes = utf8ByteLength(compressedJson);
+    const savingsRatio = 1 - compressedBytes / uncompressedBytes;
+
+    expect(savingsRatio).toBeGreaterThan(0.6);
+    expect(deserializeCatalogPayload(compressedJson).rows).toEqual(tuples);
   });
 
   it('validates Drive IDs strictly against /^[A-Za-z0-9_-]+$/', () => {
@@ -94,7 +127,7 @@ describe('catalog-data (server extraction & UTF-8 cache chunking)', () => {
 
   it('splits large Vietnamese JSON into <= 90 KB UTF-8 chunks and joins losslessly', () => {
     const sampleUnit = '["id_1","01. Kinh Hòa Bình – Rung Chuông Chùa.mp3","audio","02. Nhạc SP"],';
-    const bigText = sampleUnit.repeat(3000); // > 200 KB UTF-8
+    const bigText = sampleUnit.repeat(3000);
     expect(utf8ByteLength(bigText)).toBeGreaterThan(200_000);
 
     const chunks = splitUtf8Chunks(bigText, DEFAULT_CACHE_CHUNK_BYTES);

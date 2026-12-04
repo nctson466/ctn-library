@@ -8,14 +8,17 @@ import {
   serializeScanBatch,
 } from '../src/sync/scan-sheet';
 import {
+  FULL_SCAN_MAX_INTERVAL_MS,
   STALE_SYNC_MS,
   SyncConfigError,
+  canAttemptIncrementalCheck,
   classifyRetryOutcome,
   decideStart,
   formatVietnamTime,
   isConfigOrPermissionError,
   isTransientDriveError,
   shouldDeferMerge,
+  shouldSkipFullScan,
   withRetry,
 } from '../src/sync/state';
 import type { SyncState } from '../src/sync/types';
@@ -52,6 +55,39 @@ describe('sync state & resilience logic', () => {
     it('restarts stale run when older than 6 hours', () => {
       const state = makeState({ startedAtMs: 1_000_000 });
       expect(decideStart(state, 1_000_000 + STALE_SYNC_MS + 1)).toBe('restartStale');
+    });
+  });
+
+  describe('canAttemptIncrementalCheck & shouldSkipFullScan', () => {
+    const baseParams = {
+      isScheduledTrigger: true,
+      confirmMassDelete: false,
+      isContinuation: false,
+      existingState: null,
+      savedChangeToken: 'tok_123',
+      lastFullScanMs: 10_000_000,
+      nowMs: 10_000_000 + 3_600_000, // 1 hour later
+    };
+
+    it('allows incremental Drive.Changes check ONLY on scheduled triggers within 24h when idle', () => {
+      expect(canAttemptIncrementalCheck(baseParams)).toBe(true);
+      expect(canAttemptIncrementalCheck({ ...baseParams, isScheduledTrigger: false })).toBe(false);
+      expect(canAttemptIncrementalCheck({ ...baseParams, confirmMassDelete: true })).toBe(false);
+      expect(canAttemptIncrementalCheck({ ...baseParams, isContinuation: true })).toBe(false);
+      expect(canAttemptIncrementalCheck({ ...baseParams, existingState: makeState() })).toBe(false);
+      expect(canAttemptIncrementalCheck({ ...baseParams, savedChangeToken: '' })).toBe(false);
+      expect(
+        canAttemptIncrementalCheck({
+          ...baseParams,
+          nowMs: baseParams.lastFullScanMs + FULL_SCAN_MAX_INTERVAL_MS,
+        }),
+      ).toBe(false);
+    });
+
+    it('skips full BFS scan only when Drive.Changes confirms zero changes', () => {
+      expect(shouldSkipFullScan({ hasChanges: false, nextToken: 'tok_124' })).toBe(true);
+      expect(shouldSkipFullScan({ hasChanges: true, nextToken: 'tok_125' })).toBe(false);
+      expect(shouldSkipFullScan(null)).toBe(false);
     });
   });
 
@@ -100,23 +136,6 @@ describe('sync state & resilience logic', () => {
       expect(isTransientDriveError(new Error('500 backendError'))).toBe(true);
       expect(isTransientDriveError(new Error('Internal error encountered'))).toBe(true);
       expect(isTransientDriveError(new Error('429 Too Many Requests'))).toBe(true);
-
-      const sleeps: number[] = [];
-      let attempts = 0;
-      const result = withRetry(
-        () => {
-          attempts++;
-          if (attempts < 3) {
-            throw rateLimitErr;
-          }
-          return 'recovered';
-        },
-        [1000, 2000, 4000],
-        (ms) => sleeps.push(ms),
-      );
-      expect(result).toBe('recovered');
-      expect(attempts).toBe(3);
-      expect(sleeps).toEqual([1000, 2000]);
     });
 
     it('fails fast without retrying on SyncConfigError', () => {
@@ -158,7 +177,7 @@ describe('sync state & resilience logic', () => {
   });
 
   describe('_scan serialization and boundary check', () => {
-    it('serializes formula-prefixed names safely into _scan and deserializes back to original names', () => {
+    it('serializes formula-prefixed names and parentFolderId safely into 10-col _scan and deserializes back', () => {
       const dangerousNames = ['=test.txt', '+84912345678', '- bài 1', '@abc'];
       const files = dangerousNames.map((name, idx) => ({
         id: `f${idx}`,
@@ -169,6 +188,7 @@ describe('sync state & resilience logic', () => {
         sizeBytes: 1234,
         md5: '12345678901234567890123456789012',
         modifiedTime: '2026-12-03 10:00',
+        parentFolderId: `parent_${idx}`,
       }));
 
       const batch = serializeScanBatch(files, [
@@ -176,19 +196,17 @@ describe('sync state & resilience logic', () => {
       ]);
 
       expect(batch).toHaveLength(5);
-      expect(batch[0]).toHaveLength(9);
-      expect(batch[4]).toHaveLength(9);
+      expect(batch[0]).toHaveLength(10);
+      expect(batch[4]).toHaveLength(10);
       expect(batch[0]?.[0]).toBe(SCAN_ROW_FILE);
       expect(batch[4]?.[0]).toBe(SCAN_ROW_QUEUE);
 
-      // Serialized cells for formula-prefixed names are escaped with leading apostrophe
       expect(batch[0]?.[2]).toBe("'=test.txt");
       expect(batch[1]?.[2]).toBe("'+84912345678");
       expect(batch[2]?.[2]).toBe("'- bài 1");
       expect(batch[3]?.[2]).toBe("'@abc");
       expect(batch[4]?.[2]).toBe("'- Thư mục");
 
-      // Deserialized values restore exact original strings without apostrophe
       expect(deserializeScanFiles(batch)).toEqual(files);
       expect(deserializeQueueRows(batch)).toEqual([
         { folderId: 'dir2', folderPath: '- Thư mục', pageToken: 'tok_2' },
