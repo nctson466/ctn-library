@@ -86,6 +86,7 @@ export function runScanStep(
         sizeBytes,
         md5: item.md5Checksum ?? '',
         modifiedTime: item.modifiedTime ? formatVietnamTime(item.modifiedTime) : '',
+        parentFolderId: current.folderId,
       });
     }
 

@@ -33,6 +33,7 @@ export function serializeScanBatch(
         String(f.sizeBytes),
         toSheetText(f.md5),
         toSheetText(f.modifiedTime),
+        toSheetText(f.parentFolderId ?? ''),
       ]),
     );
   }
@@ -94,7 +95,8 @@ export function deserializeScanFiles(rows: readonly (readonly unknown[])[]): Sca
       continue;
     }
     const sizeNum = Number(row[6] ?? 0);
-    files.push({
+    const parentFolderId = fromSheetText(row[9]).trim();
+    const item: ScannedFile = {
       id,
       name: fromSheetText(row[2]),
       kind: (fromSheetText(row[3]) as FileKind) || 'other',
@@ -103,7 +105,11 @@ export function deserializeScanFiles(rows: readonly (readonly unknown[])[]): Sca
       sizeBytes: Number.isFinite(sizeNum) && sizeNum > 0 ? sizeNum : 0,
       md5: fromSheetText(row[7]),
       modifiedTime: fromSheetText(row[8]),
-    });
+    };
+    if (parentFolderId) {
+      item.parentFolderId = parentFolderId;
+    }
+    files.push(item);
   }
   return files;
 }

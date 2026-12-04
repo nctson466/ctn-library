@@ -36,8 +36,42 @@ declare namespace DriveV3 {
     list(params?: FilesListParams): FileList;
   }
 
+  interface StartPageToken {
+    startPageToken?: string;
+  }
+
+  interface Change {
+    fileId?: string;
+    removed?: boolean;
+    file?: File;
+  }
+
+  interface ChangeList {
+    newStartPageToken?: string;
+    nextPageToken?: string;
+    changes?: Change[];
+  }
+
+  interface ChangesGetStartPageTokenParams {
+    supportsAllDrives?: boolean;
+  }
+
+  interface ChangesListParams {
+    pageToken: string;
+    pageSize?: number;
+    fields?: string;
+    supportsAllDrives?: boolean;
+    includeItemsFromAllDrives?: boolean;
+  }
+
+  interface ChangesCollection {
+    getStartPageToken(params?: ChangesGetStartPageTokenParams): StartPageToken;
+    list(params: ChangesListParams): ChangeList;
+  }
+
   interface DriveService {
     Files: FilesCollection;
+    Changes?: ChangesCollection;
   }
 }
 

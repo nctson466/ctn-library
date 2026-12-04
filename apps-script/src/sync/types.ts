@@ -16,6 +16,11 @@ export interface DriveListPage {
 
 export type ListChildrenFn = (folderId: string, pageToken?: string) => DriveListPage;
 
+export interface DriveChangeCheckResult {
+  hasChanges: boolean;
+  nextToken: string;
+}
+
 export interface QueueEntry {
   folderId: string;
   folderPath: string;
@@ -31,6 +36,7 @@ export interface ScannedFile {
   sizeBytes: number;
   md5: string;
   modifiedTime: string;
+  parentFolderId?: string;
 }
 
 export type SyncPhase = 'scan' | 'merge';
@@ -47,6 +53,7 @@ export interface SyncState {
   errorCount: number;
   elapsedMs: number;
   turns: number;
+  startChangeToken?: string;
 }
 
 export interface SyncConfig {
@@ -68,6 +75,7 @@ export interface MergeStats {
   updated: number;
   markedDeleted: number;
   restored: number;
+  inheritedTags: number;
   missingCount: number;
   previousActiveCount: number;
 }
@@ -83,17 +91,22 @@ export interface MergeResult {
   massDeleteBlocked: boolean;
   warning: string;
   activeFiles: ScannedFile[];
+  newlyAddedIds: Set<string>;
 }
 
 export interface DuplicateGroupRow {
+  groupIndex: number;
+  groupCode: string;
   md5: string;
   sizeMB: number;
   count: number;
   wastedMB: number;
+  hint: string;
   id: string;
   name: string;
   folder: string;
   link: string;
+  folderLink: string;
 }
 
 export interface SyncLogEntry {
